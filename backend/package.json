@@ -21,7 +21,7 @@
     "@aws-sdk/s3-request-presigner": "^3.1184.0",
     "@google/genai": "^3.6.1",
     "bcryptjs": "^3.0.3",
-    "bullmq": "^6.7.10",
+    "bullmq": "^6.7.12",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.6",
     "docx": "^9.16.2",
