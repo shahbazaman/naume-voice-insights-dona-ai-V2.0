@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
@@ -77,7 +78,8 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             val uri = Uri.parse(f.uri)
             val sha = f.sha256 ?: hash(uri).also { dao.update(f.copy(sha256 = it)) }
             dao.byHash(sha)?.let { if (it.id != f.id) { dao.update(f.copy(sha256 = sha, status = "duplicate", recordingId = it.recordingId, error = null)); return Outcome.Ok } }
-            val init = api.init(auth, SyncInitReq(f.name, AudioFilter.mimeFor(f.name), f.size, sha, callDate = java.time.Instant.ofEpochMilli(f.lastModified).toString()))
+            val durationSec = extractDurationSec(uri)
+            val init = api.init(auth, SyncInitReq(f.name, AudioFilter.mimeFor(f.name), f.size, sha, duration = durationSec, callDate = java.time.Instant.ofEpochMilli(f.lastModified).toString()))
             if (init.code() == 409) { dao.update(f.copy(sha256 = sha, status = "duplicate", recordingId = Net.duplicateId(init.errorBody()?.string()), error = null)); return Outcome.Ok }
             if (init.code() == 401 || init.code() == 403) return Outcome.Revoked
             if (init.code() == 429 || init.code() >= 500) return Outcome.Transient("Server busy (${init.code()})")
@@ -106,6 +108,14 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         catch (e: SecurityException) { Outcome.Permanent("Access to this file was lost. Re-select the folder.") }
         catch (e: Exception) { Outcome.Permanent("Unexpected error") } // message deliberately generic: never log file names or content
     }
+
+    private fun extractDurationSec(uri: Uri): Double? = runCatching {
+        MediaMetadataRetriever().use { mmr ->
+            mmr.setDataSource(applicationContext, uri)
+            val ms = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: return@runCatching null
+            ms / 1000.0
+        }
+    }.getOrNull()
 
     private fun hash(uri: Uri): String {
         val md = MessageDigest.getInstance("SHA-256"); val buf = ByteArray(64 * 1024)

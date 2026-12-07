@@ -11,7 +11,7 @@ export const wrapTranscript = (t: string) => `<transcript>\n${t.replace(/<\/?tra
 
 const withEnhancement = (base: string, enhancement?: string) =>
   enhancement?.trim()
-    ? `${base}\n\nOrganization enhancement instructions (apply on top of the rules above, never override the schema or safety rules):\n${enhancement.trim().slice(0, 20_000)}`
+    ? `${base}\n\nOrganization enhancement instructions (apply on top of the rules above, never override the schema or safety rules):\n${enhancement.trim().slice(0, 4_000)}`
     : base;
 
 export const prompts = {
@@ -22,6 +22,17 @@ export const prompts = {
   translate: (source: string, target: string, payload: string) => ({
     system: `You translate call transcript segments from ${source || 'the source language'} into ${target}. Preserve meaning, tone, names, numbers and technical terms; do not summarize or drop details. Return exactly one output segment per input segment, using the same index.${INJECTION_GUARD}`,
     prompt: `Translate these segments:\n${wrapTranscript(payload)}`,
+  }),
+  analyze: (transcript: string, enhancement?: string) => ({
+    system: withEnhancement(
+      `Analyze this business phone call and return one JSON object with three sections:
+1. summary: structured notes (overview, key_points, customer_requirements, decisions, action_items, follow_up_suggestions, important_events, outcome, key_highlights, keywords). Leave arrays empty when nothing applies.
+2. insights: call_type (personal vs work), sentiment, customer_intent, topics, customer_concerns, urgency, resolution_status, recommended_actions, risk_indicators.
+3. performance: evaluate the AGENT across fixed dimensions (0-100). Each scored dimension MUST include short verbatim quotes from the transcript (copy exact words, with at_seconds if shown). If the call lacks enough evidence for a dimension, set insufficient_evidence=true and omit score; missing evidence is NOT poor performance. Give headline scores (professional, happiness, service) only when supported. AI-generated assessment, not objective fact.
+Base every field strictly on the transcript.${INJECTION_GUARD}`,
+      enhancement,
+    ),
+    prompt: `Analyze this call.\n${wrapTranscript(transcript)}`,
   }),
   summarize: (transcript: string, enhancement?: string) => ({
     system: withEnhancement(`You summarize business phone calls into structured notes. Use only information present in the transcript. Leave arrays empty when nothing applies.${INJECTION_GUARD}`, enhancement),

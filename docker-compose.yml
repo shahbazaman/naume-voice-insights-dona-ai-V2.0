@@ -1,0 +1,79 @@
+services:
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      mongo:
+        condition: service_healthy
+    ports:
+      - "4000:4000"
+    command: ["npm", "start"]
+    environment:
+      NODE_ENV: development
+      PORT: 4000
+      MONGODB_URI: mongodb://mongo:27017/voice_insights
+      JWT_SECRET: ${JWT_SECRET:-dev-only-jwt-secret-change-me-32chars!!}
+      ANDROID_SYNC_SECRET: ${ANDROID_SYNC_SECRET:-dev-only-android-pepper-16chars}
+      FRONTEND_URL: http://localhost:4000
+      BACKEND_URL: http://localhost:4000
+      QUEUE_DRIVER: mongo
+      WORKER_CONCURRENCY: 1
+      QUEUE_POLL_MS: 1500
+      STALE_LOCK_MS: 600000
+      SERVE_FRONTEND: "true"
+      STORAGE_PROVIDER: gridfs
+      AI_MODE: ${AI_MODE:-mock}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
+      GEMINI_THINKING_BUDGET: 0
+      MIN_AI_DURATION_SEC: 30
+      AUDIO_RETENTION_DAYS: 30
+      DELETE_AUDIO_ON_SUCCESS: "false"
+      TRUST_PROXY: 1
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      mongo:
+        condition: service_healthy
+    command: ["npm", "run", "start:worker"]
+    environment:
+      NODE_ENV: development
+      MONGODB_URI: mongodb://mongo:27017/voice_insights
+      JWT_SECRET: ${JWT_SECRET:-dev-only-jwt-secret-change-me-32chars!!}
+      ANDROID_SYNC_SECRET: ${ANDROID_SYNC_SECRET:-dev-only-android-pepper-16chars}
+      FRONTEND_URL: http://localhost:4000
+      BACKEND_URL: http://localhost:4000
+      QUEUE_DRIVER: mongo
+      WORKER_CONCURRENCY: 1
+      QUEUE_POLL_MS: 1500
+      STALE_LOCK_MS: 600000
+      STORAGE_PROVIDER: gridfs
+      AI_MODE: ${AI_MODE:-mock}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
+      GEMINI_THINKING_BUDGET: 0
+      MIN_AI_DURATION_SEC: 30
+      AUDIO_RETENTION_DAYS: 30
+      DELETE_AUDIO_ON_SUCCESS: "false"
+
+volumes:
+  mongo_data:

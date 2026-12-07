@@ -12,8 +12,9 @@ import { classifyError, withRetry } from '../src/services/ai/retry.js';
 import { AiError } from '../src/services/ai/provider.js';
 import { MockProvider } from '../src/services/ai/mockProvider.js';
 import { toJsonSchema } from '../src/services/ai/geminiClient.js';
-import { PerformanceSchema, SummarySchema, TranscriptionSchema } from '../src/services/ai/schemas.js';
+import { CombinedAnalysisSchema, PerformanceSchema, SummarySchema, TranscriptionSchema } from '../src/services/ai/schemas.js';
 import { prompts, wrapTranscript } from '../src/services/ai/promptTemplates.js';
+import { formatCompactTranscript } from '../src/services/ai/transcriptionService.js';
 import { periodRange } from '../src/services/dashboardService.js';
 import { uploadUrlBody, registerBody, recordingsQuery, settingsBody } from '../src/validators/schemas.js';
 import type { AuthCtx } from '../src/middleware/auth.js';
@@ -29,9 +30,20 @@ describe('environment validation', () => {
     expect(() => parseEnv({ ...base, AI_MODE: 'gemini' } as never)).toThrow(/GEMINI_API_KEY/);
     expect(parseEnv({ ...base, AI_MODE: 'mock' } as never).AI_MODE).toBe('mock');
   });
-  it('refuses insecure production settings', () => {
-    expect(() => parseEnv({ ...base, NODE_ENV: 'production' } as never)).toThrow(/STORAGE_PROVIDER[\s\S]*AI_MODE[\s\S]*REDIS_URL/);
-    expect(parseEnv({ ...base, NODE_ENV: 'production', STORAGE_PROVIDER: 'gridfs', AI_MODE: 'gemini', GEMINI_API_KEY: 'k', REDIS_URL: 'rediss://x' } as never).STORAGE_PROVIDER).toBe('gridfs');
+  it('refuses insecure production settings and allows production without REDIS_URL', () => {
+    expect(() => parseEnv({ ...base, NODE_ENV: 'production' } as never)).toThrow(/STORAGE_PROVIDER[\s\S]*AI_MODE/);
+    const prodMongo = parseEnv({ ...base, NODE_ENV: 'production', STORAGE_PROVIDER: 's3', STORAGE_BUCKET: 'b', STORAGE_ACCESS_KEY: 'k', STORAGE_SECRET_KEY: 's', AI_MODE: 'gemini', GEMINI_API_KEY: 'k' } as never);
+    expect(prodMongo.STORAGE_PROVIDER).toBe('s3');
+    expect(prodMongo.QUEUE_DRIVER).toBe('mongo');
+    expect(prodMongo.WORKER_CONCURRENCY).toBe(1);
+    expect(prodMongo.GEMINI_THINKING_BUDGET).toBe(0);
+    expect(prodMongo.MIN_AI_DURATION_SEC).toBe(30);
+    expect(prodMongo.AUDIO_RETENTION_DAYS).toBe(30);
+    expect(prodMongo.SERVE_FRONTEND).toBe(true);
+
+    const prodRedis = parseEnv({ ...base, NODE_ENV: 'production', STORAGE_PROVIDER: 'gridfs', AI_MODE: 'gemini', GEMINI_API_KEY: 'k', REDIS_URL: 'rediss://x' } as never);
+    expect(prodRedis.QUEUE_DRIVER).toBe('redis');
+    expect(() => parseEnv({ ...base, QUEUE_DRIVER: 'redis' } as never)).toThrow(/REDIS_URL/);
   });
   it('rejects a short JWT secret', () => {
     expect(() => parseEnv({ ...base, JWT_SECRET: 'short' } as never)).toThrow(/JWT_SECRET/);
@@ -185,12 +197,21 @@ describe('AI output validation and anti-fabrication', () => {
     expect(js).not.toMatch(/\$schema|minItems|maxItems|minLength|maxLength|minimum|maximum/);
     expect(js).toMatch(/"segments"/);
   });
-  it('mock provider output satisfies every schema and is flagged mock', async () => {
+  it('caps template enhancement at 4000 chars and formats compact speaker IDs', () => {
+    const longEnh = 'x'.repeat(10_000);
+    const p = prompts.analyze('S1: Hello', longEnh);
+    expect(p.system.length).toBeLessThan(6000);
+    expect(formatCompactTranscript([{ start: 2.4, speakerId: 'S1', text: 'Hello' }, { speakerId: 'S2', text: 'Hi' }])).toBe('[2s] S1: Hello\nS2: Hi');
+  });
+  it('mock provider output satisfies every schema (including combined analyze) and is flagged mock', async () => {
     const m = new MockProvider();
     const t = await m.generateJson({ task: 'transcribe', system: '', prompt: '', schema: TranscriptionSchema });
     expect(t.mock).toBe(true); expect(t.data.segments.length).toBeGreaterThan(0);
-    const p = await m.generateJson({ task: 'performance', system: '', prompt: '', schema: PerformanceSchema });
-    expect(p.data.dimensions.some((d) => d.insufficient_evidence)).toBe(true);
+    const a = await m.generateJson({ task: 'analyze', system: '', prompt: '', schema: CombinedAnalysisSchema });
+    expect(a.mock).toBe(true);
+    expect(a.data.summary.overview).toBeTruthy();
+    expect(a.data.insights.sentiment).toBe('positive');
+    expect(a.data.performance.dimensions.some((d) => d.insufficient_evidence)).toBe(true);
   });
 });
 
@@ -227,11 +248,13 @@ describe('dashboard periods', () => {
   });
 });
 
-describe('auto-retry settings validation', () => {
-  it('accepts custom failed call retry interval and max attempts', () => {
-    const ok = settingsBody.safeParse({ queue: { maxPerMin: 6, intervalSec: 10, maxRetries: 3, autoRetryMax: 5, autoRetryIntervalSec: 300 } });
+describe('auto-retry and minAiDurationSec settings validation', () => {
+  it('accepts custom failed call retry interval, max attempts, and minAiDurationSec', () => {
+    const ok = settingsBody.safeParse({ queue: { maxPerMin: 6, intervalSec: 10, maxRetries: 3, autoRetryMax: 5, autoRetryIntervalSec: 300 }, minAiDurationSec: 45 });
     expect(ok.success).toBe(true);
     const badInterval = settingsBody.safeParse({ queue: { maxPerMin: 6, intervalSec: 10, maxRetries: 3, autoRetryIntervalSec: 5 } });
     expect(badInterval.success).toBe(false);
+    const badMinDur = settingsBody.safeParse({ minAiDurationSec: 999 });
+    expect(badMinDur.success).toBe(false);
   });
 });

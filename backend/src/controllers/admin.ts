@@ -1,7 +1,7 @@
 import type { Request, Response } from 'express';
 import mongoose, { Types } from 'mongoose';
 import { GoogleGenAI } from '@google/genai';
-import { AIAnalysis, ApiKey, Device, Integration, Organization, ProcessingJob, Recording, Session, Summary, Template, Transcript, Translation, User, UserGroup } from '../models/index.js';
+import { AIAnalysis, ApiKey, Device, Integration, Organization, ProcessingJob, Recording, Session, Summary, Template, Transcript, Translation, User, UserGroup, WorkerHeartbeat } from '../models/index.js';
 import { audit } from '../services/auditService.js';
 import { hashPassword, revokeAllSessions } from '../services/authService.js';
 import { createResetToken } from '../services/authService.js';
@@ -260,11 +260,17 @@ export const apiKeys = {
 export const settings = {
   get: asyncHandler(async (req, res) => {
     const o = await Organization.findById(org(req)).lean();
-    ok(res, { ...o?.settings, ai: { provider: aiProvider().name, mock: isMockAi(), model: isMockAi() ? 'mock' : env().GEMINI_MODEL }, storage: env().STORAGE_PROVIDER, limits: { maxUploadMb: env().MAX_UPLOAD_MB, maxDurationMin: env().MAX_DURATION_MIN } });
+    ok(res, {
+      ...o?.settings,
+      minAiDurationSec: o?.settings?.minAiDurationSec ?? env().MIN_AI_DURATION_SEC,
+      ai: { provider: aiProvider().name, mock: isMockAi(), model: isMockAi() ? 'mock' : env().GEMINI_MODEL },
+      storage: env().STORAGE_PROVIDER,
+      limits: { maxUploadMb: env().MAX_UPLOAD_MB, maxDurationMin: env().MAX_DURATION_MIN },
+    });
   }),
   update: asyncHandler(async (req, res) => {
     const b = req.body; const set: Record<string, unknown> = {}; const unset: Record<string, string> = {};
-    for (const k of ['demoMode', 'defaultTranslationLanguage', 'retentionDays', 'notifyOnFailure']) if (b[k] !== undefined) set[`settings.${k}`] = b[k];
+    for (const k of ['demoMode', 'defaultTranslationLanguage', 'retentionDays', 'minAiDurationSec', 'notifyOnFailure']) if (b[k] !== undefined) set[`settings.${k}`] = b[k];
     if (b.aiTokenBudget === null) unset['settings.aiTokenBudget'] = '';
     else if (b.aiTokenBudget !== undefined) set['settings.aiTokenBudget'] = b.aiTokenBudget;
     if (b.queue) set['settings.queue'] = b.queue;
@@ -292,12 +298,32 @@ export const billing = asyncHandler(async (req, res) => {
 });
 export const queue = {
   status: asyncHandler(async (req, res) => {
-    void processDueRetries().catch(() => undefined);
+    const e = env();
+    if (e.ENABLE_INLINE_WORKER) void processDueRetries().catch(() => undefined);
     const o = await Organization.findById(org(req)).lean();
-    const agg = await ProcessingJob.aggregate([{ $match: { organizationId: o?._id } }, { $group: { _id: '$status', n: { $sum: 1 } } }]);
+    const driver =
+      e.QUEUE_DRIVER === 'redis' && e.REDIS_URL
+        ? 'redis-bullmq'
+        : e.ENABLE_INLINE_WORKER
+          ? 'inline'
+          : 'mongo-fifo';
+    const concurrency = driver === 'redis-bullmq' ? 2 : e.WORKER_CONCURRENCY;
+    const heartbeatCutoff = new Date(Date.now() - 60_000);
+    const [agg, items, hb] = await Promise.all([
+      ProcessingJob.aggregate([{ $match: { organizationId: o?._id } }, { $group: { _id: '$status', n: { $sum: 1 } } }]),
+      ProcessingJob.find({ organizationId: org(req) }).sort({ createdAt: -1 }).limit(50).select('recordingId status attempts error createdAt').lean(),
+      driver === 'inline' ? Promise.resolve(true) : WorkerHeartbeat.exists({ lastSeenAt: { $gte: heartbeatCutoff } }).then(Boolean),
+    ]);
     const c = Object.fromEntries(agg.map((x: { _id: string; n: number }) => [x._id, x.n]));
-    const items = await ProcessingJob.find({ organizationId: org(req) }).sort({ createdAt: -1 }).limit(50).select('recordingId status attempts error createdAt').lean();
-    ok(res, { counts: { pending: c.pending ?? 0, processing: c.processing ?? 0, failed: c.failed ?? 0, completed: c.completed ?? 0 }, config: o?.settings?.queue, items: items.map((i) => ({ reference: String(i.recordingId), status: i.status, attempts: i.attempts, error: i.error, createdAt: (i as unknown as { createdAt: Date }).createdAt })), redis: Boolean(env().REDIS_URL) });
+    ok(res, {
+      counts: { pending: c.pending ?? 0, processing: c.processing ?? 0, failed: c.failed ?? 0, completed: c.completed ?? 0 },
+      config: o?.settings?.queue,
+      items: items.map((i) => ({ reference: String(i.recordingId), status: i.status, attempts: i.attempts, error: i.error, createdAt: (i as unknown as { createdAt: Date }).createdAt })),
+      driver,
+      concurrency,
+      workerOnline: hb,
+      redis: Boolean(e.REDIS_URL),
+    });
   }),
   reprocessFailed: asyncHandler(async (req, res) => {
     const failed = await Recording.find({ organizationId: org(req), status: 'failed', deletedAt: { $exists: false } }).limit(100).select('_id userId').lean();
@@ -404,11 +430,24 @@ export const aiHealthCheck = asyncHandler(async (req, res) => {
 
   const t2 = Date.now();
   try {
-    const r = await ai.models.generateContent({
-      model: e.GEMINI_MODEL,
-      contents: 'Reply with OK',
-      config: { maxOutputTokens: 8, temperature: 0 },
-    });
+    const sendCheck = (withThinking: boolean) =>
+      ai.models.generateContent({
+        model: e.GEMINI_MODEL,
+        contents: 'Reply with OK',
+        config: {
+          maxOutputTokens: 8,
+          temperature: 0,
+          ...(withThinking ? { thinkingConfig: { thinkingBudget: e.GEMINI_THINKING_BUDGET } } : {}),
+        },
+      });
+    let r;
+    try {
+      r = await sendCheck(true);
+    } catch (err) {
+      const ex = err as { status?: number; message?: string };
+      if (ex?.status === 400 && /thinking/i.test(ex?.message ?? '')) r = await sendCheck(false);
+      else throw err;
+    }
     const out = (r.text ?? '').trim();
     checks.generateContent = { ok: true, latencyMs: Date.now() - t2, message: out ? `Response received ("${out.slice(0, 30)}")` : 'Response received' };
   } catch (err) {

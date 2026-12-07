@@ -1,6 +1,6 @@
 import type { ZodType } from 'zod';
 
-export type AiTask = 'transcribe' | 'translate' | 'summarize' | 'insights' | 'performance';
+export type AiTask = 'transcribe' | 'translate' | 'analyze' | 'summarize' | 'insights' | 'performance';
 export interface Usage { inputTokens?: number; outputTokens?: number }
 export interface GenerateArgs<T> {
   task: AiTask; system: string; prompt: string; schema: ZodType<T>;

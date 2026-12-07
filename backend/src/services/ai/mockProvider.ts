@@ -24,6 +24,12 @@ export class MockProvider implements AiProvider {
         const idx = [...prompt.matchAll(/"index":\s*(\d+)/g)].map((m) => Number(m[1]));
         return { segments: idx.map((i) => ({ index: i, text: `[MOCK TRANSLATION ${i}]` })) };
       }
+      case 'analyze':
+        return {
+          summary: this.fixture('summarize', prompt),
+          insights: this.fixture('insights', prompt),
+          performance: this.fixture('performance', prompt),
+        };
       case 'summarize':
         return {
           overview: '[MOCK] The customer asked for demo login details ahead of a meeting; the agent agreed to send them.',

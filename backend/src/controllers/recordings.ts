@@ -31,7 +31,11 @@ export const audioUrl = asyncHandler(async (req, res) => { await audit(req, 'rec
 export const reprocess = asyncHandler(async (req, res) => {
   const rec = await rs.getAccessible(id(req), req.auth!);
   if (rec.status === 'processing') throw conflict('This recording is already being processed');
-  ok(res, await reprocessJob(String(rec._id), req.auth!.orgId, req.auth!.userId), 202);
+  const full = req.query.full === 'true';
+  if (full && !rec.storageKey) {
+    throw conflict('Cannot re-transcribe: audio file was removed per retention policy. Standard reprocess will reuse the saved transcript.');
+  }
+  ok(res, await reprocessJob(String(rec._id), req.auth!.orgId, req.auth!.userId, { full }), 202);
 });
 export const translate = asyncHandler(async (req, res) => ok(res, await rs.translateOnDemand(id(req), req.auth!, req.body.targetLanguage, req.body.regenerate)));
 

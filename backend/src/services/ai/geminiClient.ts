@@ -31,6 +31,7 @@ export class GeminiProvider implements AiProvider {
   readonly name = 'gemini';
   private ai = new GoogleGenAI({ apiKey: env().GEMINI_API_KEY!, httpOptions: { timeout: 180_000 } });
   private model = env().GEMINI_MODEL;
+  private thinkingUnsupported = false;
 
   async verifyModel() {
     try { await this.ai.models.get({ model: this.model }); } catch (e) { throw classifyError(e); }
@@ -64,10 +65,32 @@ export class GeminiProvider implements AiProvider {
       const jsonSchema = toJsonSchema(args.schema);
 
       const call = async (extra = ''): Promise<GenerateResult<T>> => {
-        const resp = await withRetry(() => this.ai.models.generateContent({
-          model: this.model, contents: extra ? [...parts, extra] : parts,
-          config: { systemInstruction: args.system, responseMimeType: 'application/json', responseJsonSchema: jsonSchema, temperature: 0.2 },
-        }));
+        const resp = await withRetry(async () => {
+          const baseConfig = {
+            systemInstruction: args.system,
+            responseMimeType: 'application/json',
+            responseJsonSchema: jsonSchema,
+            temperature: 0.2,
+          };
+          const contents = extra ? [...parts, extra] : parts;
+          try {
+            return await this.ai.models.generateContent({
+              model: this.model,
+              contents,
+              config: {
+                ...baseConfig,
+                ...(!this.thinkingUnsupported ? { thinkingConfig: { thinkingBudget: env().GEMINI_THINKING_BUDGET } } : {}),
+              },
+            });
+          } catch (err) {
+            const e = err as { status?: number; message?: string };
+            if (!this.thinkingUnsupported && e?.status === 400 && /thinking/i.test(e?.message ?? '')) {
+              this.thinkingUnsupported = true;
+              return await this.ai.models.generateContent({ model: this.model, contents, config: baseConfig });
+            }
+            throw err;
+          }
+        });
         const text = (resp.text ?? '').replace(/^```json\s*|```$/g, '').trim();
         const parsed = args.schema.safeParse(safeJson(text));
         if (!parsed.success) throw new AiError('AI returned output that failed schema validation', false, 'invalid_output');

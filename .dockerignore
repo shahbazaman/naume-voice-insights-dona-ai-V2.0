@@ -1,0 +1,10 @@
+node_modules
+**/node_modules
+.git
+.env
+**/.env
+.local-storage
+.test-storage
+android-app
+**/dist
+*.log

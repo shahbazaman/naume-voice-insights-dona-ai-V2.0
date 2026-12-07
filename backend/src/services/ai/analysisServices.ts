@@ -1,6 +1,12 @@
 import { aiProvider } from './index.js';
-import { InsightsSchema, PerformanceSchema, SummarySchema, type PerformanceResult } from './schemas.js';
+import { CombinedAnalysisSchema, InsightsSchema, PerformanceSchema, SummarySchema, type PerformanceResult } from './schemas.js';
 import { prompts } from './promptTemplates.js';
+
+export async function analyzeCall(transcript: string, enhancement?: string) {
+  const p = prompts.analyze(transcript, enhancement);
+  const r = await aiProvider().generateJson({ task: 'analyze', system: p.system, prompt: p.prompt, schema: CombinedAnalysisSchema });
+  return { ...r, scores: verifyEvidence(r.data.performance, transcript) };
+}
 
 export async function summarize(transcript: string, enhancement?: string) {
   const p = prompts.summarize(transcript, enhancement);

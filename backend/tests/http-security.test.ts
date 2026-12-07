@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../src/app.js';
 import { signAccess } from '../src/middleware/auth.js';
-import { Recording, User } from '../src/models/index.js';
+import { Organization, ProcessingJob, Recording, User, WorkerHeartbeat } from '../src/models/index.js';
 
 const app = createApp();
 const ORG_A = 'a'.repeat(24), ORG_B = 'b'.repeat(24), USER_A = '1'.repeat(24), USER_B = '2'.repeat(24);
@@ -163,5 +163,48 @@ describe('rate limiting', () => {
     for (let i = 0; i < 22; i++) codes.push((await request(app).post('/api/auth/login').set('X-Forwarded-For', '203.0.113.9').send({})).status);
     expect(codes.slice(0, 20).every((c) => c === 400)).toBe(true);
     expect(codes.slice(20)).toEqual([429, 429]);
+  });
+
+  it('allows 50+ concurrent/polling recording requests from a shared office NAT IP without 429', async () => {
+    mockUser(userDoc());
+    vi.spyOn(Recording, 'find').mockReturnValue({ sort: () => ({ skip: () => ({ limit: () => ({ select: () => ({ lean: async () => [] }) }) }) }) } as never);
+    vi.spyOn(Recording, 'countDocuments').mockResolvedValue(0 as never);
+    const results = await Promise.all(
+      Array.from({ length: 50 }, () =>
+        request(app).get('/api/recordings').set('X-Forwarded-For', '198.51.100.42').set('Authorization', bearer(USER_A, ORG_A)),
+      ),
+    );
+    expect(results.every((r) => r.status === 200)).toBe(true);
+  });
+
+  it('exposes mongo-fifo driver, concurrency and workerOnline on GET /api/queue', async () => {
+    mockUser(userDoc({ role: 'admin' }));
+    vi.spyOn(Organization, 'findById').mockReturnValue({ lean: async () => ({ _id: ORG_A, settings: { queue: { maxPerMin: 6, intervalSec: 10, maxRetries: 3 } } }) } as never);
+    vi.spyOn(ProcessingJob, 'aggregate').mockResolvedValue([{ _id: 'pending', n: 2 }] as never);
+    vi.spyOn(ProcessingJob, 'find').mockReturnValue({ sort: () => ({ limit: () => ({ select: () => ({ lean: async () => [] }) }) }) } as never);
+    vi.spyOn(WorkerHeartbeat, 'exists').mockResolvedValue({ _id: 'w1' } as never);
+    const res = await request(app).get('/api/queue').set('Authorization', bearer(USER_A, ORG_A));
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({ driver: 'mongo-fifo', concurrency: 1, workerOnline: true, counts: { pending: 2 } });
+  });
+});
+
+describe('Express static SPA & PWA serving', () => {
+  it('serves frontend/dist index.html with SPA CSP and no-cache headers on non-API routes', async () => {
+    const root = await request(app).get('/');
+    expect(root.status).toBe(200);
+    expect(root.headers['content-type']).toMatch(/text\/html/);
+    expect(root.headers['cache-control']).toBe('no-cache');
+    expect(root.headers['content-security-policy']).toMatch(/media-src 'self' blob: https:/);
+    expect(root.headers['content-security-policy']).toMatch(/connect-src 'self' https: blob:/);
+    expect(root.headers['x-frame-options']).toBe('DENY');
+
+    const spaFallback = await request(app).get('/calls/abc123');
+    expect(spaFallback.status).toBe(200);
+    expect(spaFallback.headers['content-type']).toMatch(/text\/html/);
+
+    const manifest = await request(app).get('/manifest.webmanifest');
+    expect(manifest.status).toBe(200);
+    expect(manifest.headers['cache-control']).toBe('no-cache');
   });
 });

@@ -22,7 +22,7 @@ export function buildRouter(): Router {
   r.get('/auth/config', A.config);
   r.post('/auth/register', limits.auth(), validate(V.registerBody), A.register);
   r.post('/auth/login', limits.auth(), validate(V.loginBody), A.login);
-  r.post('/auth/refresh', limits.auth(), A.requireXhr, A.refresh);
+  r.post('/auth/refresh', limits.refresh(), A.requireXhr, A.refresh);
   r.post('/auth/logout', A.requireXhr, A.logout);
   r.post('/auth/forgot-password', limits.passwordReset(), validate(V.forgotBody), A.forgot);
   r.post('/auth/reset-password', limits.passwordReset(), validate(V.resetBody), A.reset);

@@ -8,6 +8,8 @@
     "dev": "concurrently -n api,web -c blue,magenta \"npm run dev --prefix backend\" \"npm run dev --prefix frontend\"",
     "dev:worker": "npm run worker --prefix backend",
     "build": "npm run build --prefix backend && npm run build --prefix frontend",
+    "start": "node backend/dist/server.js",
+    "start:worker": "node backend/dist/workers/worker.js",
     "typecheck": "npm run typecheck --prefix backend && npm run typecheck --prefix frontend",
     "test": "npm test --prefix backend && npm test --prefix frontend",
     "seed": "npm run seed --prefix backend",

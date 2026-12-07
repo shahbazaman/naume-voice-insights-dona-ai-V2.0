@@ -55,7 +55,7 @@ export async function createUpload(a: AuthCtx, input: UploadInput, source: 'uplo
     duration: input.duration, storageKey: key, checksum: input.checksum, status: 'uploaded', consentConfirmed: true,
     agentName: input.agentName || a.agentName || a.name, contactName: input.contactName, phoneNumber: input.phoneNumber,
     direction: input.direction ?? 'out', callDate: input.callDate ?? new Date(),
-    retainUntil: new Date(Date.now() + (org?.settings?.retentionDays ?? 90) * 86_400_000),
+    retainUntil: new Date(Date.now() + (org?.settings?.retentionDays ?? env().AUDIO_RETENTION_DAYS) * 86_400_000),
   });
   const target = await storage().createUploadTarget(key, input.mimeType, input.fileSize);
   return { recordingId: String(rec._id), upload: target };
@@ -87,7 +87,7 @@ export interface ListQuery {
   language?: string; from?: Date; to?: Date; sort: 'callDate' | 'duration' | 'createdAt'; order: 'asc' | 'desc';
 }
 export async function listRecordings(a: AuthCtx, q: ListQuery) {
-  void processDueRetries().catch(() => undefined);
+  if (env().ENABLE_INLINE_WORKER) void processDueRetries().catch(() => undefined);
   const f: QueryFilter<RecordingDoc> = recordingScope(a);
   const and: QueryFilter<RecordingDoc>[] = [];
   if (q.q) { const re = new RegExp(escapeRe(q.q), 'i'); and.push({ $or: [{ agentName: re }, { contactName: re }, { phoneNumber: re }, { filename: re }] }); }
@@ -102,15 +102,19 @@ export async function listRecordings(a: AuthCtx, q: ListQuery) {
     Recording.find(filter).sort({ [q.sort]: q.order === 'asc' ? 1 : -1, _id: -1 }).skip((q.page - 1) * q.pageSize).limit(q.pageSize).select('-storageKey -deletedAt').lean(),
     Recording.countDocuments(filter),
   ]);
-  for (const it of items.filter((r) => r.status === 'pending' || r.status === 'processing').slice(0, 3)) {
-    void ensureProcessing(String(it._id)).catch(() => undefined);
+  if (env().ENABLE_INLINE_WORKER) {
+    for (const it of items.filter((r) => r.status === 'pending' || r.status === 'processing').slice(0, 3)) {
+      void ensureProcessing(String(it._id)).catch(() => undefined);
+    }
   }
   return { items, total, page: q.page, pageSize: q.pageSize };
 }
 
 export async function getDetail(id: string, a: AuthCtx) {
   const rec = await getAccessible(id, a);
-  if (rec.status === 'pending' || rec.status === 'processing') void ensureProcessing(String(rec._id)).catch(() => undefined);
+  if (env().ENABLE_INLINE_WORKER && (rec.status === 'pending' || rec.status === 'processing')) {
+    void ensureProcessing(String(rec._id)).catch(() => undefined);
+  }
   const [transcript, translations, summary, analysis] = await Promise.all([
     Transcript.findOne({ recordingId: rec._id }).lean(), Translation.find({ recordingId: rec._id }).lean(),
     Summary.findOne({ recordingId: rec._id }).lean(), AIAnalysis.findOne({ recordingId: rec._id }).lean(),
@@ -132,6 +136,14 @@ export async function deleteRecording(id: string, a: AuthCtx) {
 
 export async function audioUrl(id: string, a: AuthCtx) {
   const rec = await getAccessible(id, a);
+  if (rec.audioDeletedAt) {
+    return {
+      url: null,
+      audioDeleted: true,
+      audioDeletedAt: rec.audioDeletedAt,
+      message: 'Audio file was removed per retention policy; transcript and AI summary remain available.',
+    };
+  }
   if (!rec.storageKey) throw notFound('This call has no audio');
   return { url: await storage().createDownloadUrl(rec.storageKey, rec.filename), expiresInSec: env().SIGNED_URL_TTL_SEC };
 }

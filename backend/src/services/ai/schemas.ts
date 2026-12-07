@@ -47,3 +47,10 @@ export const PerformanceSchema = z.object({
   headline: z.object({ professional: z.number().min(0).max(100), happiness: z.number().min(0).max(100), service: z.number().min(0).max(100) }).optional(),
 });
 export type PerformanceResult = z.infer<typeof PerformanceSchema>;
+
+export const CombinedAnalysisSchema = z.object({
+  summary: SummarySchema,
+  insights: InsightsSchema,
+  performance: PerformanceSchema,
+});
+export type CombinedAnalysisResult = z.infer<typeof CombinedAnalysisSchema>;

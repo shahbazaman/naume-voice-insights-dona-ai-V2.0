@@ -48,6 +48,7 @@ const recordingSchema = new Schema(
       lastStage: String,
     },
     retainUntil: { type: Date, index: true },
+    audioDeletedAt: { type: Date },
     deletedAt: { type: Date },
   },
   { timestamps: true },

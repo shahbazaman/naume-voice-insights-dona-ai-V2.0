@@ -1,4 +1,9 @@
 import { Schema, model, type InferSchemaType } from 'mongoose';
+import { env } from '../config/env.js';
+
+const envDefault = <T>(fn: () => T, fallback: T) => () => {
+  try { return fn(); } catch { return fallback; }
+};
 
 const orgSchema = new Schema(
   {
@@ -22,7 +27,8 @@ const orgSchema = new Schema(
       },
       defaultTranslationLanguage: { type: String, default: '' }, // '' = no automatic translation
       preferredLanguages: { type: [String], default: ['en', 'ml', 'hi', 'ta', 'te', 'kn', 'ar'] },
-      retentionDays: { type: Number, default: 90, min: 1, max: 3650 },
+      retentionDays: { type: Number, default: envDefault(() => env().AUDIO_RETENTION_DAYS, 30), min: 1, max: 3650 },
+      minAiDurationSec: { type: Number, default: envDefault(() => env().MIN_AI_DURATION_SEC, 30), min: 0, max: 600 },
       notifyOnFailure: { type: Boolean, default: true },
       aiTokenBudget: { type: Number, min: 0 },
     },

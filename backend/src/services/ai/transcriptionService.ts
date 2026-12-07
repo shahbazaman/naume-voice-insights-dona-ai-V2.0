@@ -29,3 +29,15 @@ export async function transcribe(audio: { path: string; mimeType: string }): Pro
     fullText: segments.map((s) => `${speakers.find((x) => x.id === s.speakerId)?.label}: ${s.text}`).join('\n'),
   };
 }
+
+/** Formats segments with compact speaker IDs (S1:, S2:) to reduce prompt token bloat during analysis. */
+export function formatCompactTranscript(
+  segments: { start?: number | null; speakerId?: string | null; text: string }[],
+  fallbackText = '',
+): string {
+  return (
+    segments
+      .map((s) => `${s.start !== undefined && s.start !== null ? `[${Math.round(s.start)}s] ` : ''}${s.speakerId ?? 'S1'}: ${s.text}`)
+      .join('\n') || fallbackText
+  );
+}

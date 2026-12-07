@@ -9,9 +9,9 @@ import { storage } from './storage/index.js';
 import { AiError } from './ai/provider.js';
 import { classifyError } from './ai/retry.js';
 import { estimateCostUsd } from './ai/index.js';
-import { transcribe } from './ai/transcriptionService.js';
+import { formatCompactTranscript, transcribe } from './ai/transcriptionService.js';
 import { translateSegments } from './ai/translationService.js';
-import { deriveHeadline, evaluatePerformance, extractInsights, summarize } from './ai/analysisServices.js';
+import { analyzeCall, deriveHeadline } from './ai/analysisServices.js';
 import { MIME_BY_KIND, detectAudioKind } from '../utils/audio.js';
 import { notifyProcessingExhausted } from './notificationService.js';
 import { logger } from '../utils/logger.js';
@@ -19,6 +19,11 @@ import { logger } from '../utils/logger.js';
 type Stage = 'transcription_completed' | 'translation_completed' | 'analysis_completed' | 'completed';
 const setStatus = (id: unknown, status: Stage | 'processing' | 'pending', lastStage?: string) =>
   Recording.updateOne({ _id: id }, { status, $unset: { error: '' }, ...(lastStage ? { 'processing.lastStage': lastStage } : {}) });
+
+export async function pruneRecordingAudio(recId: unknown, storageKey: string): Promise<void> {
+  await storage().delete(storageKey).catch((e) => logger.warn({ err: (e as Error).message, recId: String(recId) }, 'storage delete failed'));
+  await Recording.updateOne({ _id: recId }, { $unset: { storageKey: '' }, $set: { audioDeletedAt: new Date() } });
+}
 
 async function resolveEnhancement(rec: { organizationId: Types.ObjectId; userId: Types.ObjectId; templateId?: Types.ObjectId | null }): Promise<string | undefined> {
   const orgId = rec.organizationId;
@@ -59,17 +64,43 @@ export async function processRecording(recordingId: string, opts: { isLastAttemp
   if (!rec || rec.deletedAt) return 'skipped';
   if (rec.status === 'completed') return 'skipped';
   const orgId = rec.organizationId;
-  await Recording.updateOne({ _id: rec._id }, { status: 'processing', error: undefined, 'processing.startedAt': new Date(), $inc: { 'processing.attempts': 1 } });
+  await Recording.updateOne({ _id: rec._id }, { status: 'processing', $unset: { error: '' }, 'processing.startedAt': new Date(), $inc: { 'processing.attempts': 1 } });
   let tmp: string | undefined;
   try {
-    let transcript = await Transcript.findOne({ recordingId: rec._id });
+    const [org, existingTranscript] = await Promise.all([
+      Organization.findById(orgId).lean(),
+      Transcript.findOne({ recordingId: rec._id }),
+    ]);
+    const effectiveMinSec = org?.settings?.minAiDurationSec ?? env().MIN_AI_DURATION_SEC;
+
+    let transcript = existingTranscript;
     if (!transcript) {
       if (!rec.storageKey) throw new AiError('Recording has no audio and no transcript', false, 'no_input');
       tmp = await mkdtemp(path.join(tmpdir(), 'rec-'));
       const file = path.join(tmp, 'audio.bin');
       await storage().downloadToFile(rec.storageKey, file);
       const meta = await validateAudioFile(file);
-      if (meta.duration && !rec.duration) rec.duration = Math.round(meta.duration);
+      if (meta.duration !== undefined && !rec.duration) rec.duration = Math.round(meta.duration);
+
+      if (meta.duration !== undefined && effectiveMinSec > 0 && meta.duration < effectiveMinSec) {
+        const roundedDur = Math.round(meta.duration);
+        await Recording.updateOne(
+          { _id: rec._id },
+          {
+            status: 'completed',
+            duration: rec.duration ?? roundedDur,
+            $unset: { error: '', 'processing.nextRetryAt': '' },
+            'processing.completedAt': new Date(),
+            'processing.lastStage': 'skipped_short',
+            'processing.retryExhausted': false,
+          },
+        );
+        if (env().DELETE_AUDIO_ON_SUCCESS && rec.storageKey) {
+          await pruneRecordingAudio(rec._id, rec.storageKey);
+        }
+        return 'skipped';
+      }
+
       const t = await transcribe({ path: file, mimeType: meta.mimeType });
       transcript = await Transcript.findOneAndUpdate(
         { recordingId: rec._id },
@@ -80,8 +111,7 @@ export async function processRecording(recordingId: string, opts: { isLastAttemp
     }
     await setStatus(rec._id, 'transcription_completed', 'transcription');
 
-    const [org, enhancement, hasSum, hasAna] = await Promise.all([
-      Organization.findById(orgId).lean(),
+    const [enhancement, hasSum, hasAna] = await Promise.all([
       resolveEnhancement(rec),
       Summary.exists({ recordingId: rec._id }),
       AIAnalysis.exists({ recordingId: rec._id }),
@@ -89,30 +119,70 @@ export async function processRecording(recordingId: string, opts: { isLastAttemp
     const target = org?.settings?.defaultTranslationLanguage;
     const needsTr = Boolean(target && target !== transcript!.originalLanguage && !(await Translation.exists({ recordingId: rec._id, targetLanguage: target })));
     const text = transcript!.fullText ?? '';
-    const labelled = transcript!.segments.map((s) => `${s.start !== undefined && s.start !== null ? `[${Math.round(s.start)}s] ` : ''}${transcript!.speakers.find((x) => x.id === s.speakerId)?.label ?? s.speakerId}: ${s.text}`).join('\n') || text;
+    const compactTranscript = formatCompactTranscript(transcript!.segments, text);
 
-    // Run translation, summary, insights, and performance evaluation concurrently to cut processing time.
+    // Run optional translation and the single combined analysis call concurrently.
     await Promise.all([
       needsTr ? (async () => {
         const tr = await translateSegments(transcript!.segments.map((s) => ({ start: s.start ?? undefined, end: s.end ?? undefined, speakerId: s.speakerId ?? undefined, text: s.text })), transcript!.originalLanguage ?? '', target!);
         await Translation.updateOne({ recordingId: rec._id, targetLanguage: target }, { $setOnInsert: { organizationId: orgId, sourceLanguage: transcript!.originalLanguage, translatedText: tr.translatedText, translatedSegments: tr.translatedSegments, model: tr.model, usage: tr.usage } }, { upsert: true });
       })() : Promise.resolve(),
-      !hasSum ? (async () => {
-        const s = await summarize(text, enhancement);
-        await Summary.updateOne({ recordingId: rec._id }, { $setOnInsert: { organizationId: orgId, overview: s.data.overview, keyPoints: s.data.key_points, customerRequirements: s.data.customer_requirements, decisions: s.data.decisions, actionItems: s.data.action_items, followUpSuggestions: s.data.follow_up_suggestions, importantEvents: s.data.important_events, outcome: s.data.outcome, keyHighlights: s.data.key_highlights, keywords: s.data.keywords, model: s.model, usage: s.usage } }, { upsert: true });
-      })() : Promise.resolve(),
-      !hasAna ? (async () => {
-        const [ins, perf] = await Promise.all([extractInsights(text, enhancement), evaluatePerformance(labelled, enhancement)]);
-        const headline = deriveHeadline(perf.scores, perf.data.headline);
-        const usage = { inputTokens: (ins.usage.inputTokens ?? 0) + (perf.usage.inputTokens ?? 0), outputTokens: (ins.usage.outputTokens ?? 0) + (perf.usage.outputTokens ?? 0) };
-        await AIAnalysis.updateOne({ recordingId: rec._id }, { $setOnInsert: {
-          organizationId: orgId, sentiment: ins.data.sentiment, customerIntent: ins.data.customer_intent, topics: ins.data.topics,
-          customerConcerns: ins.data.customer_concerns, urgency: ins.data.urgency, resolutionStatus: ins.data.resolution_status,
-          recommendations: ins.data.recommended_actions, riskIndicators: ins.data.risk_indicators, callType: ins.data.call_type,
-          performanceScores: perf.scores, headline, model: ins.model, mock: ins.mock,
-          usage: { ...usage, estimatedCostUsd: estimateCostUsd(usage) },
-        } }, { upsert: true });
-        await Recording.updateOne({ _id: rec._id }, { sentiment: ins.data.sentiment, scores: headline });
+      (!hasSum || !hasAna) ? (async () => {
+        const res = await analyzeCall(compactTranscript, enhancement);
+        const usage = { inputTokens: res.usage.inputTokens ?? 0, outputTokens: res.usage.outputTokens ?? 0 };
+        if (!hasSum) {
+          const s = res.data.summary;
+          await Summary.updateOne(
+            { recordingId: rec._id },
+            {
+              $setOnInsert: {
+                organizationId: orgId,
+                overview: s.overview,
+                keyPoints: s.key_points,
+                customerRequirements: s.customer_requirements,
+                decisions: s.decisions,
+                actionItems: s.action_items,
+                followUpSuggestions: s.follow_up_suggestions,
+                importantEvents: s.important_events,
+                outcome: s.outcome,
+                keyHighlights: s.key_highlights,
+                keywords: s.keywords,
+                model: res.model,
+                // Token usage for the combined call is recorded once on AIAnalysis (unless AIAnalysis already existed).
+                usage: hasAna ? usage : { inputTokens: 0, outputTokens: 0 },
+              },
+            },
+            { upsert: true },
+          );
+        }
+        if (!hasAna) {
+          const ins = res.data.insights;
+          const headline = deriveHeadline(res.scores, res.data.performance.headline);
+          await AIAnalysis.updateOne(
+            { recordingId: rec._id },
+            {
+              $setOnInsert: {
+                organizationId: orgId,
+                sentiment: ins.sentiment,
+                customerIntent: ins.customer_intent,
+                topics: ins.topics,
+                customerConcerns: ins.customer_concerns,
+                urgency: ins.urgency,
+                resolutionStatus: ins.resolution_status,
+                recommendations: ins.recommended_actions,
+                riskIndicators: ins.risk_indicators,
+                callType: ins.call_type,
+                performanceScores: res.scores,
+                headline,
+                model: res.model,
+                mock: res.mock,
+                usage: { ...usage, estimatedCostUsd: estimateCostUsd(usage) },
+              },
+            },
+            { upsert: true },
+          );
+          await Recording.updateOne({ _id: rec._id }, { sentiment: ins.sentiment, scores: headline });
+        }
       })() : Promise.resolve(),
     ]);
     await setStatus(rec._id, 'analysis_completed', 'analysis');
@@ -120,6 +190,9 @@ export async function processRecording(recordingId: string, opts: { isLastAttemp
       { _id: rec._id },
       { status: 'completed', $unset: { error: '', 'processing.nextRetryAt': '' }, 'processing.completedAt': new Date(), 'processing.lastStage': 'completed', 'processing.retryExhausted': false },
     );
+    if (env().DELETE_AUDIO_ON_SUCCESS && rec.storageKey) {
+      await pruneRecordingAudio(rec._id, rec.storageKey);
+    }
     return 'done';
   } catch (e) {
     const err = classifyError(e);

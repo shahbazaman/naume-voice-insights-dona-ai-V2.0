@@ -15,7 +15,7 @@ import { cn } from '@/lib/utils';
 
 interface Seg { start?: number; end?: number; speakerId?: string; text: string }
 interface Detail {
-  recording: { _id: string; agentName?: string; contactName?: string; phoneNumber?: string; direction: 'in' | 'out'; duration?: number; callDate: string; status: string; error?: string; callStatus?: string; source: string; language?: string; filename: string; processing?: { autoRetries?: number; nextRetryAt?: string; retryExhausted?: boolean } };
+  recording: { _id: string; agentName?: string; contactName?: string; phoneNumber?: string; direction: 'in' | 'out'; duration?: number; callDate: string; status: string; error?: string; callStatus?: string; source: string; language?: string; filename: string; audioDeletedAt?: string; processing?: { autoRetries?: number; nextRetryAt?: string; retryExhausted?: boolean; lastStage?: string } };
   transcript?: { segments: Seg[]; speakers: { id: string; label: string; role?: string }[]; originalLanguage?: string; timestampsAvailable?: boolean } | null;
   translations: { targetLanguage: string; translatedSegments: Seg[] }[];
   summary?: { overview?: string; actionItems: string[]; keyHighlights: string[]; keywords: string[]; keyPoints: string[]; outcome?: string; decisions: string[]; customerRequirements: string[]; followUpSuggestions: string[] } | null;
@@ -90,6 +90,11 @@ export default function CallDetailPage() {
           <Button size="sm" variant="outline" loading={reprocess.isPending} onClick={() => reprocess.mutate()}><RefreshCw className="size-4" />Retry</Button>
         </div>
       )}
+      {r.status === 'completed' && r.processing?.lastStage === 'skipped_short' && (
+        <div role="note" className="flex flex-wrap items-center justify-between gap-3 rounded-md border bg-muted/50 px-4 py-3 text-sm text-muted-foreground">
+          <span>Short call: AI transcription and analysis were skipped because the recording is under the minimum duration threshold (0 AI tokens used).</span>
+        </div>
+      )}
       {analysis?.mock && <Badge tone="warning">Mock AI: these results are fake test data.</Badge>}
       <div className="grid gap-4 lg:grid-cols-2">
         <Card><CardHeader><Info className="size-4 text-primary" /><CardTitle>Call Information</CardTitle></CardHeader><CardBody>
@@ -104,7 +109,7 @@ export default function CallDetailPage() {
               </p>
             )}
             <p className="mt-3 text-[11px] text-muted-foreground">AI-generated assessment, not verified fact. A score is empty when the call gave too little evidence.</p></CardBody></Card>
-          <Card><CardHeader><Volume2 className="size-4 text-primary" /><CardTitle>Recording</CardTitle></CardHeader><CardBody>{r.source === 'integration' ? <p className="text-xs text-muted-foreground">This call has no audio.</p> : <AudioPlayer recordingId={id} onTime={setT} />}</CardBody></Card>
+          <Card><CardHeader><Volume2 className="size-4 text-primary" /><CardTitle>Recording</CardTitle></CardHeader><CardBody>{r.source === 'integration' ? <p className="text-xs text-muted-foreground">This call has no audio.</p> : <AudioPlayer recordingId={id} audioDeletedAt={r.audioDeletedAt} onTime={setT} />}</CardBody></Card>
         </div>
         <Card><CardBody className="space-y-5 pt-5">
           {analysis || summary ? (<>

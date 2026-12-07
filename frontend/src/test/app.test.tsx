@@ -134,9 +134,50 @@ describe('navigation and role-based UI', () => {
     };
     mount('/admin/settings');
     expect(await screen.findByText('System Settings')).toBeInTheDocument();
+    expect(screen.getByLabelText('Minimum call duration for AI (sec)')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Test API Key & Health/i })).toBeInTheDocument();
     expect(await screen.findByText('8,500')).toBeInTheDocument();
     expect(screen.getByText('API Token & Cost Calculator')).toBeInTheDocument();
+  });
+  it('renders MongoDB FIFO Queue status and worker heartbeat badge on QueuePage', async () => {
+    const ADMIN_ME = { ...ME, user: { ...ME.user, role: 'admin' as const } };
+    handler = (u) => {
+      if (u.includes('/auth/refresh')) return ok({ accessToken: 'tok', ...ADMIN_ME });
+      if (u.includes('/auth/me')) return ok(ADMIN_ME);
+      if (u.includes('/queue')) return ok({
+        counts: { pending: 2, processing: 1, failed: 0, completed: 5 },
+        config: { maxPerMin: 6, intervalSec: 10, maxRetries: 3 },
+        driver: 'mongo-fifo',
+        concurrency: 1,
+        workerOnline: true,
+        items: [],
+      });
+      return loggedIn(u);
+    };
+    mount('/admin/queue');
+    expect(await screen.findByText('MongoDB FIFO Queue (1-by-1)')).toBeInTheDocument();
+  });
+  it('renders retention notice when audio was deleted and short-call notice when AI was skipped', async () => {
+    handler = (u, init) => {
+      if (u.includes('/recordings/r1/audio-url')) {
+        return ok({ url: null, audioDeleted: true, message: 'Audio file was removed per retention policy; transcript and AI summary remain available.' });
+      }
+      if (u.includes('/recordings/r1')) {
+        return ok({
+          recording: {
+            _id: 'r1', agentName: 'Sam', direction: 'in', duration: 8, callDate: '2026-12-01T10:00:00Z',
+            status: 'completed', source: 'upload', filename: 'short.mp3',
+            audioDeletedAt: '2026-12-05T10:00:00Z',
+            processing: { lastStage: 'skipped_short' },
+          },
+          transcript: null, translations: [], summary: null, analysis: null,
+        });
+      }
+      return loggedIn(u, init);
+    };
+    mount('/calls/r1');
+    expect(await screen.findByText(/Audio file was removed per retention policy; transcript and AI summary remain available\./)).toBeInTheDocument();
+    expect(screen.getByText(/Short call: AI transcription and analysis were skipped/)).toBeInTheDocument();
   });
   it('lists calls with scores and links to the detail page', async () => {
     handler = loggedIn; mount('/calls');
