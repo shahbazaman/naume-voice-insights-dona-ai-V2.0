@@ -634,14 +634,14 @@ describe('MongoDB FIFO queue, worker recovery, and 6 cost optimizations', () => 
     });
   });
 
-  it('GeminiProvider sends thinkingLevel=MINIMAL for Gemini 3.5+ text, MEDIUM + audioTimestamp for transcribe, and falls back cleanly on 400', async () => {
+  it('GeminiProvider sends thinkingLevel=MINIMAL for Gemini 3.5+ text, MEDIUM for transcribe, omits unsupported audioTimestamp, and falls back cleanly on 400', async () => {
     const gp = new GeminiProvider();
     const calls: unknown[] = [];
     const fakeClient = {
       models: {
         generateContent: vi.fn(async (req: { config?: { thinkingConfig?: { thinkingBudget?: number; thinkingLevel?: string }; audioTimestamp?: boolean } }) => {
           calls.push({ thinkingConfig: req.config?.thinkingConfig, audioTimestamp: req.config?.audioTimestamp });
-          if (req.config?.thinkingConfig !== undefined || req.config?.audioTimestamp !== undefined) {
+          if (req.config?.thinkingConfig !== undefined) {
             throw Object.assign(new Error('Request contains an invalid argument.'), { status: 400 });
           }
           return {
@@ -663,5 +663,24 @@ describe('MongoDB FIFO queue, worker recovery, and 6 cost optimizations', () => 
     expect(buildThinkingConfig('gemini-3.5-flash-lite', 0, 'transcribe')).toEqual({ thinkingLevel: 'MEDIUM' });
     expect(buildThinkingConfig('gemini-2.5-flash-lite', 0)).toEqual({ thinkingBudget: 0 });
     expect(buildThinkingConfig('gemini-2.5-flash-lite', 0, 'transcribe')).toBeUndefined();
+
+    // Verify transcribe task sends MEDIUM thinking and never sends Developer-API-incompatible audioTimestamp.
+    const gpTranscribe = new GeminiProvider();
+    const tCalls: unknown[] = [];
+    (gpTranscribe as unknown as { ai: unknown }).ai = {
+      models: {
+        generateContent: vi.fn(async (req: { config?: { thinkingConfig?: unknown; audioTimestamp?: unknown; temperature?: number; maxOutputTokens?: number } }) => {
+          tCalls.push({ thinkingConfig: req.config?.thinkingConfig, audioTimestamp: req.config?.audioTimestamp, temperature: req.config?.temperature, maxOutputTokens: req.config?.maxOutputTokens });
+          return {
+            text: JSON.stringify({ language: 'ml', timestamps_available: false, speakers: [{ id: 'Speaker 1', role: 'agent' }], segments: [{ speaker: 'Speaker 1', text: 'ഹലോ' }] }),
+            usageMetadata: { promptTokenCount: 20, candidatesTokenCount: 12 },
+          };
+        }),
+      },
+    };
+    const { TranscriptionSchema } = await import('../src/services/ai/schemas.js');
+    const tOut = await gpTranscribe.generateJson({ task: 'transcribe', system: 's', prompt: 'p', schema: TranscriptionSchema });
+    expect(tCalls).toEqual([{ thinkingConfig: { thinkingLevel: 'MEDIUM' }, audioTimestamp: undefined, temperature: 0, maxOutputTokens: 65536 }]);
+    expect(tOut.data.language).toBe('ml');
   });
 });

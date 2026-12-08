@@ -46,7 +46,6 @@ export class GeminiProvider implements AiProvider {
   private model = env().GEMINI_MODEL;
   private transcribeModel = env().GEMINI_TRANSCRIBE_MODEL || env().GEMINI_MODEL;
   private thinkingUnsupported = new Set<string>();
-  private audioTimestampUnsupported = new Set<string>();
 
   async verifyModel() {
     try {
@@ -99,7 +98,6 @@ export class GeminiProvider implements AiProvider {
           const thinking = this.thinkingUnsupported.has(targetModel)
             ? undefined
             : buildThinkingConfig(targetModel, env().GEMINI_THINKING_BUDGET, args.task);
-          const useAudioTs = args.task === 'transcribe' && !this.audioTimestampUnsupported.has(targetModel);
           const contents = extra ? [...parts, extra] : parts;
           try {
             return await this.ai.models.generateContent({
@@ -108,32 +106,11 @@ export class GeminiProvider implements AiProvider {
               config: {
                 ...baseConfig,
                 ...(thinking ? { thinkingConfig: thinking } : {}),
-                ...(useAudioTs ? { audioTimestamp: true } : {}),
               },
             });
           } catch (err) {
             const e = err as { status?: number };
-            if ((thinking || useAudioTs) && e?.status === 400) {
-              if (useAudioTs) {
-                this.audioTimestampUnsupported.add(targetModel);
-                try {
-                  return await this.ai.models.generateContent({
-                    model: targetModel,
-                    contents,
-                    config: {
-                      ...baseConfig,
-                      ...(thinking ? { thinkingConfig: thinking } : {}),
-                    },
-                  });
-                } catch (err2) {
-                  const e2 = err2 as { status?: number };
-                  if (thinking && e2?.status === 400) {
-                    this.thinkingUnsupported.add(targetModel);
-                    return await this.ai.models.generateContent({ model: targetModel, contents, config: baseConfig });
-                  }
-                  throw err2;
-                }
-              }
+            if (thinking && e?.status === 400) {
               this.thinkingUnsupported.add(targetModel);
               return await this.ai.models.generateContent({ model: targetModel, contents, config: baseConfig });
             }
