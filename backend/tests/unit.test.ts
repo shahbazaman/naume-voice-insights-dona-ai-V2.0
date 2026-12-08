@@ -237,6 +237,8 @@ describe('retry and error classification', () => {
     expect(classifyError({ status: 404 })).toMatchObject({ transient: false, code: 'model_unavailable' });
     expect(classifyError({ status: 401 })).toMatchObject({ transient: false, code: 'auth' });
     expect(classifyError({ code: 'ECONNRESET' })).toMatchObject({ transient: true });
+    expect(classifyError(new Error('{"error":{"code":503,"status":"UNAVAILABLE"}}'))).toMatchObject({ transient: true, code: 'upstream' });
+    expect(classifyError({ name: 'AccessDenied', $metadata: { httpStatusCode: 403 } })).toMatchObject({ transient: false, code: 'storage_error' });
   });
   it('never leaks the upstream message to users', () => {
     expect(classifyError(new Error('secret key sk-123 invalid at https://x?key=abc')).message).not.toMatch(/sk-123|key=abc/);

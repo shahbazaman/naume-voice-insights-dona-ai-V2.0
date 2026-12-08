@@ -7,13 +7,20 @@ export function classifyError(e: unknown): AiError {
   const err = e as {
     status?: number;
     statusCode?: number;
-    code?: string;
+    code?: string | number;
     message?: string;
     name?: string;
+    error?: { code?: number; status?: string; message?: string };
     cause?: { code?: string; message?: string; name?: string };
     $metadata?: { httpStatusCode?: number };
   };
-  const status = err?.status ?? err?.statusCode;
+  let status = err?.status ?? err?.statusCode ?? (typeof err?.code === 'number' ? err.code : undefined) ?? err?.error?.code;
+  if (!status && typeof err?.message === 'string' && err.message.trim().startsWith('{')) {
+    try {
+      const parsed = JSON.parse(err.message) as { error?: { code?: number } };
+      if (typeof parsed?.error?.code === 'number') status = parsed.error.code;
+    } catch { /* ignore non-JSON message */ }
+  }
   if (status === 429) return new AiError('AI rate limit or quota reached', true, 'rate_limited');
   if (status === 404) return new AiError('Configured AI model is unavailable. Check GEMINI_MODEL.', false, 'model_unavailable');
   if (status === 401 || status === 403) return new AiError('AI credentials were rejected. Check GEMINI_API_KEY.', false, 'auth');
@@ -26,11 +33,14 @@ export function classifyError(e: unknown): AiError {
     return new AiError(`Storage error (${err?.name || `HTTP ${s3Status}`})`, transient, 'storage_error');
   }
 
-  const netCode = err?.code || err?.cause?.code;
+  const netCode = typeof err?.code === 'string' ? err.code : err?.cause?.code;
   if (netCode && /ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNABORTED|UND_ERR_/.test(netCode)) {
     return new AiError('Network error talking to AI service', true, 'network');
   }
-  const msg = `${err?.message ?? ''} ${err?.cause?.message ?? ''}`;
+  const msg = `${err?.message ?? ''} ${err?.cause?.message ?? ''} ${err?.error?.message ?? ''}`;
+  if (/UNAVAILABLE|overloaded|try again later/i.test(msg)) {
+    return new AiError('AI service temporarily unavailable', true, 'upstream');
+  }
   if (err?.name === 'AbortError' || /timeout|fetch failed|socket hang up|terminated/i.test(msg)) {
     return new AiError('AI request timed out', true, 'timeout');
   }
