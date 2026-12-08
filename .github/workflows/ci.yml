@@ -6,7 +6,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: 22, cache: npm, cache-dependency-path: "**/package-lock.json" }
+        with: { node-version: 24, cache: npm, cache-dependency-path: "**/package-lock.json" }
       - run: npm ci --prefix backend && npm ci --prefix frontend
       - run: npm run typecheck --prefix backend && npm run typecheck --prefix frontend
       - run: npm test --prefix backend
