@@ -634,15 +634,15 @@ describe('MongoDB FIFO queue, worker recovery, and 6 cost optimizations', () => 
     });
   });
 
-  it('GeminiProvider sends thinkingConfig.thinkingBudget and falls back cleanly if rejected', async () => {
+  it('GeminiProvider sends thinkingLevel=MINIMAL for Gemini 3.5+ and falls back cleanly on 400 invalid argument', async () => {
     const gp = new GeminiProvider();
     const calls: unknown[] = [];
     const fakeClient = {
       models: {
-        generateContent: vi.fn(async (req: { config?: { thinkingConfig?: { thinkingBudget: number } } }) => {
+        generateContent: vi.fn(async (req: { config?: { thinkingConfig?: { thinkingBudget?: number; thinkingLevel?: string } } }) => {
           calls.push(req.config?.thinkingConfig);
           if (req.config?.thinkingConfig !== undefined) {
-            throw Object.assign(new Error('Invalid argument: thinkingConfig is not supported for this model'), { status: 400 });
+            throw Object.assign(new Error('Request contains an invalid argument.'), { status: 400 });
           }
           return {
             text: JSON.stringify({ segments: [{ index: 0, text: 'hola' }] }),
@@ -654,8 +654,12 @@ describe('MongoDB FIFO queue, worker recovery, and 6 cost optimizations', () => 
     (gp as unknown as { ai: unknown }).ai = fakeClient;
     const { TranslationSchema } = await import('../src/services/ai/schemas.js');
     const out = await gp.generateJson({ task: 'translate', system: 's', prompt: 'p', schema: TranslationSchema });
-    expect(calls).toEqual([{ thinkingBudget: 0 }, undefined]);
+    expect(calls).toEqual([{ thinkingLevel: 'MINIMAL' }, undefined]);
     expect(out.data.segments[0].text).toBe('hola');
     expect(out.usage).toEqual({ inputTokens: 10, outputTokens: 5 });
+
+    const { buildThinkingConfig } = await import('../src/services/ai/geminiClient.js');
+    expect(buildThinkingConfig('gemini-3.5-flash-lite', 0)).toEqual({ thinkingLevel: 'MINIMAL' });
+    expect(buildThinkingConfig('gemini-2.5-flash-lite', 0)).toEqual({ thinkingBudget: 0 });
   });
 });

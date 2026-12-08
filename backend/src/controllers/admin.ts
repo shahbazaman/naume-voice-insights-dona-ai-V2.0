@@ -7,6 +7,7 @@ import { hashPassword, revokeAllSessions } from '../services/authService.js';
 import { createResetToken } from '../services/authService.js';
 import { enqueueRecording, processDueRetries } from '../queue/queue.js';
 import { aiProvider, isMockAi } from '../services/ai/index.js';
+import { buildThinkingConfig } from '../services/ai/geminiClient.js';
 import { classifyError } from '../services/ai/retry.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { badRequest, conflict, forbidden, notFound, unauthorized } from '../utils/errors.js';
@@ -430,22 +431,23 @@ export const aiHealthCheck = asyncHandler(async (req, res) => {
 
   const t2 = Date.now();
   try {
+    const thinking = buildThinkingConfig(e.GEMINI_MODEL, e.GEMINI_THINKING_BUDGET);
     const sendCheck = (withThinking: boolean) =>
       ai.models.generateContent({
         model: e.GEMINI_MODEL,
         contents: 'Reply with OK',
         config: {
-          maxOutputTokens: 8,
+          maxOutputTokens: 64,
           temperature: 0,
-          ...(withThinking ? { thinkingConfig: { thinkingBudget: e.GEMINI_THINKING_BUDGET } } : {}),
+          ...(withThinking && thinking ? { thinkingConfig: thinking } : {}),
         },
       });
     let r;
     try {
       r = await sendCheck(true);
     } catch (err) {
-      const ex = err as { status?: number; message?: string };
-      if (ex?.status === 400 && /thinking/i.test(ex?.message ?? '')) r = await sendCheck(false);
+      const ex = err as { status?: number };
+      if (thinking && ex?.status === 400) r = await sendCheck(false);
       else throw err;
     }
     const out = (r.text ?? '').trim();

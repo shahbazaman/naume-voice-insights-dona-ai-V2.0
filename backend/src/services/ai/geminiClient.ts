@@ -1,6 +1,6 @@
 import { readFile, stat } from 'node:fs/promises';
 import { z } from 'zod';
-import { GoogleGenAI, createPartFromBase64, createPartFromUri, FileState, type Part } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, createPartFromBase64, createPartFromUri, FileState, type Part, type ThinkingConfig } from '@google/genai';
 import { env } from '../../config/env.js';
 import { AiError, type AiProvider, type GenerateArgs, type GenerateResult } from './provider.js';
 import { classifyError, withRetry } from './retry.js';
@@ -24,6 +24,14 @@ function stripConstraints(node: unknown): unknown {
 export function toJsonSchema(schema: z.ZodType): unknown {
   // Gemini's structured-output compiler rejects large array/number bounds (e.g. maxItems: 5000); Zod still validates bounds after parsing.
   return stripConstraints(z.toJSONSchema(schema));
+}
+
+/** Selects Gemini 3+ `thinkingLevel` vs Gemini 2.x `thinkingBudget` based on model name. */
+export function buildThinkingConfig(model: string, budget: number): ThinkingConfig | undefined {
+  if (/gemini-[3-9]/i.test(model)) {
+    return budget === 0 ? { thinkingLevel: ThinkingLevel.MINIMAL } : undefined;
+  }
+  return { thinkingBudget: budget };
 }
 
 /** Direct Gemini integration (no MCP). Runs only in the backend/worker; the key never reaches a browser or the APK. */
@@ -72,6 +80,7 @@ export class GeminiProvider implements AiProvider {
             responseJsonSchema: jsonSchema,
             temperature: 0.2,
           };
+          const thinking = this.thinkingUnsupported ? undefined : buildThinkingConfig(this.model, env().GEMINI_THINKING_BUDGET);
           const contents = extra ? [...parts, extra] : parts;
           try {
             return await this.ai.models.generateContent({
@@ -79,12 +88,12 @@ export class GeminiProvider implements AiProvider {
               contents,
               config: {
                 ...baseConfig,
-                ...(!this.thinkingUnsupported ? { thinkingConfig: { thinkingBudget: env().GEMINI_THINKING_BUDGET } } : {}),
+                ...(thinking ? { thinkingConfig: thinking } : {}),
               },
             });
           } catch (err) {
             const e = err as { status?: number; message?: string };
-            if (!this.thinkingUnsupported && e?.status === 400 && /thinking/i.test(e?.message ?? '')) {
+            if (!this.thinkingUnsupported && thinking && e?.status === 400) {
               this.thinkingUnsupported = true;
               return await this.ai.models.generateContent({ model: this.model, contents, config: baseConfig });
             }
