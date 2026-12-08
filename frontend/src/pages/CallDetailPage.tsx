@@ -22,6 +22,7 @@ interface Detail {
   analysis?: { sentiment?: string; customerIntent?: string; topics: string[]; customerConcerns: string[]; urgency?: string; resolutionStatus?: string; recommendations: string[]; riskIndicators: string[]; callType?: string; mock?: boolean; headline?: { professional?: number; happiness?: number; service?: number }; performanceScores: { dimension: string; score: number | null; reason: string; evidence: { quote: string; at?: number }[] }[] } | null;
 }
 const LANGS: [string, string][] = [['en', 'English'], ['ml', 'Malayalam'], ['hi', 'Hindi'], ['ta', 'Tamil'], ['te', 'Telugu'], ['kn', 'Kannada'], ['ar', 'Arabic']];
+const langName = (code?: string) => LANGS.find(([c]) => c === code)?.[1] ?? code;
 const Row = ({ k, v }: { k: string; v: React.ReactNode }) => <div className="flex items-center justify-between border-b py-2.5 last:border-0"><span className="section-label">{k}</span><span className="text-sm">{v ?? '—'}</span></div>;
 const Chips = ({ items }: { items: string[] }) => <div className="flex flex-wrap gap-1.5">{items.map((x) => <Badge key={x} tone="primary" className="border">{x}</Badge>)}</div>;
 const H = ({ icon: I, children }: { icon: typeof Info; children: React.ReactNode }) => <h4 className="mb-2 flex items-center gap-2 text-sm font-semibold"><I className="size-4 text-primary" aria-hidden />{children}</h4>;
@@ -35,7 +36,7 @@ export default function CallDetailPage() {
   const list = useQuery({ queryKey: ['call-ids'], queryFn: () => api<{ items: { _id: string }[] }>('/recordings', { query: { pageSize: 100 } }) });
   const history = useQuery({ queryKey: ['call-history', id], enabled: hist, queryFn: () => api<{ _id: string; callDate: string; duration?: number; sentiment?: string }[]>(`/recordings/${id}/history`) });
   const translate = useMutation({ mutationFn: (target: string) => api(`/recordings/${id}/translate`, { method: 'POST', body: { targetLanguage: target } }), onSuccess: () => { void qc.invalidateQueries({ queryKey: ['call', id] }); toast.success('Translation ready'); }, onError: (e) => toast.error((e as Error).message) });
-  const reprocess = useMutation({ mutationFn: () => api(`/recordings/${id}/reprocess`, { method: 'POST' }), onSuccess: () => { void qc.invalidateQueries({ queryKey: ['call', id] }); toast.success('Reprocessing started'); }, onError: (e) => toast.error((e as Error).message) });
+  const reprocess = useMutation({ mutationFn: (full: boolean = false) => api(`/recordings/${id}/reprocess${full ? '?full=true' : ''}`, { method: 'POST' }), onSuccess: () => { void qc.invalidateQueries({ queryKey: ['call', id] }); toast.success('Reprocessing started'); }, onError: (e) => toast.error((e as Error).message) });
   const remove = useMutation({ mutationFn: () => api(`/recordings/${id}`, { method: 'DELETE' }), onSuccess: () => { toast.success('Call deleted'); void qc.invalidateQueries({ queryKey: ['calls'] }); nav('/calls'); }, onError: (e) => toast.error((e as Error).message) });
   useEffect(() => { setLang(urlLang); }, [urlLang]);
   useEffect(() => {
@@ -76,7 +77,7 @@ export default function CallDetailPage() {
           {can('delete_calls') && <Button variant="ghost" size="icon" aria-label="Delete call" onClick={() => setDel(true)}><Trash2 className="size-4" /></Button>}
         </div>
       </div>
-      {busy && <div role="status" className="flex items-center justify-between gap-3 rounded-md border bg-card px-4 py-3 text-sm"><span><StatusBadge status={r.status} /> This call is being processed. The page updates automatically.</span>{r.status === 'pending' && <Button size="sm" variant="outline" loading={reprocess.isPending} onClick={() => reprocess.mutate()}><RefreshCw className="size-4" />Run now</Button>}</div>}
+      {busy && <div role="status" className="flex items-center justify-between gap-3 rounded-md border bg-card px-4 py-3 text-sm"><span><StatusBadge status={r.status} /> This call is being processed. The page updates automatically.</span>{r.status === 'pending' && <Button size="sm" variant="outline" loading={reprocess.isPending} onClick={() => reprocess.mutate(false)}><RefreshCw className="size-4" />Run now</Button>}</div>}
       {r.status === 'failed' && (
         <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
           <span>
@@ -87,7 +88,7 @@ export default function CallDetailPage() {
                 ? ` · Auto-retry ${(r.processing.autoRetries ?? 0) + 1} scheduled (${fmtDate(r.processing.nextRetryAt)}).`
                 : ''}
           </span>
-          <Button size="sm" variant="outline" loading={reprocess.isPending} onClick={() => reprocess.mutate()}><RefreshCw className="size-4" />Retry</Button>
+          <Button size="sm" variant="outline" loading={reprocess.isPending} onClick={() => reprocess.mutate(false)}><RefreshCw className="size-4" />Retry</Button>
         </div>
       )}
       {r.status === 'completed' && r.processing?.lastStage === 'skipped_short' && (
@@ -122,15 +123,18 @@ export default function CallDetailPage() {
             {!!analysis?.performanceScores.length && <details open={!hasHeadline} className="text-xs"><summary className="cursor-pointer font-medium">Performance reasoning (AI-generated)</summary><ul className="mt-2 space-y-2">{analysis.performanceScores.map((p) => <li key={p.dimension}><b className="capitalize">{p.dimension.replace(/_/g, ' ')}</b>: {p.score ?? 'insufficient evidence'}<br /><span className="text-muted-foreground">{p.reason}</span>{p.evidence.map((e) => <blockquote key={e.quote} className="mt-1 border-l-2 pl-2 italic text-muted-foreground">“{e.quote}”</blockquote>)}</li>)}</ul></details>}
           </>) : <EmptyState title={busy ? 'Analysis in progress' : 'No analysis available'} />}
         </CardBody></Card>
-        <div ref={transcriptRef} className="flex min-w-0 flex-col"><Card className="flex flex-1 flex-col"><CardHeader className="flex-wrap justify-between"><div className="flex items-center gap-2"><FileText className="size-4 text-primary" /><CardTitle>Transcript</CardTitle></div>
+        <div ref={transcriptRef} className="flex min-w-0 flex-col"><Card className="flex flex-1 flex-col"><CardHeader className="flex-wrap justify-between"><div className="flex items-center gap-2"><FileText className="size-4 text-primary" /><CardTitle>Transcript</CardTitle>{transcript?.originalLanguage && <Badge tone="primary">{langName(transcript.originalLanguage)}</Badge>}</div>
           <label className="flex items-center gap-1.5 text-xs"><input type="checkbox" checked={sync} onChange={(e) => setSync(e.target.checked)} />Sync</label></CardHeader>
           <CardBody className="flex-1 space-y-3">
             {transcript && <div className="flex flex-wrap items-center gap-2">
-              <Select aria-label="Language" className="h-8 w-40 text-xs" value={lang} onChange={(e) => { const v = e.target.value; setLang(v); setSp(v ? { lang: v } : {}, { replace: true }); if (v && v !== transcript.originalLanguage && !data.translations.some((x) => x.targetLanguage === v)) translate.mutate(v); }}>
-                <option value="">Original{transcript.originalLanguage ? ` (${transcript.originalLanguage})` : ''}</option>{LANGS.map(([c, n]) => <option key={c} value={c}>{n}{data.translations.some((x) => x.targetLanguage === c) ? ' ✓' : ''}</option>)}</Select>
+              <Select aria-label="Language" className="h-8 w-52 text-xs" value={lang} onChange={(e) => { const v = e.target.value; setLang(v); setSp(v ? { lang: v } : {}, { replace: true }); if (v && v !== transcript.originalLanguage && !data.translations.some((x) => x.targetLanguage === v)) translate.mutate(v); }}>
+                <option value="">Spoken language{transcript.originalLanguage ? ` (${langName(transcript.originalLanguage)})` : ''} — Default</option>{LANGS.map(([c, n]) => <option key={c} value={c}>{n}{data.translations.some((x) => x.targetLanguage === c) ? ' ✓' : ''}</option>)}</Select>
               {translate.isPending && <span className="text-xs text-muted-foreground">Translating…</span>}
               {lang && lang !== transcript.originalLanguage && <Button size="sm" variant="ghost" loading={translate.isPending} onClick={() => translate.mutate(lang)}><Wand2 className="size-3.5" />Regenerate</Button>}
               <Button size="sm" variant="ghost" onClick={() => { void navigator.clipboard.writeText(plain); toast.success('Copied'); }}><Copy className="size-3.5" />Copy</Button>
+              {r.status === 'completed' && !r.audioDeletedAt && r.source !== 'integration' && (
+                <Button size="sm" variant="ghost" loading={reprocess.isPending} onClick={() => reprocess.mutate(true)}><RefreshCw className="size-3.5" />Re-transcribe</Button>
+              )}
               <div className="ml-auto flex flex-wrap gap-1">{(['txt', 'pdf', 'docx'] as const).map((f) => <Button key={f} size="sm" variant="outline" loading={dl === f} onClick={() => { setDl(f); void download(`/reports/recordings/${id}/${f}${lang ? `?lang=${encodeURIComponent(lang)}` : ''}`, `report.${f}`).catch((e) => toast.error(e.message)).finally(() => setDl('')); }}><Download className="size-3.5" />{f.toUpperCase()}</Button>)}</div>
             </div>}
             {transcript ? <div className="max-h-[32rem] space-y-3 overflow-y-auto pr-1" aria-label="Transcript">

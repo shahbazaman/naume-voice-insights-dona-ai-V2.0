@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardBody, CardHeader, CardTitle, ErrorNote, Field, Input, PageLoader, Select, Switch } from '@/components/ui/primitives';
 
 interface S { demoMode: boolean; queue: { maxPerMin: number; intervalSec: number; maxRetries: number; autoRetryMax?: number; autoRetryIntervalSec?: number }; defaultTranslationLanguage: string; retentionDays: number; minAiDurationSec?: number; notifyOnFailure: boolean; ai: { provider: string; mock: boolean; model: string }; storage: string; limits: { maxUploadMb: number; maxDurationMin: number } }
-const LANGS = [['', 'No automatic translation'], ['en', 'English'], ['ml', 'Malayalam'], ['hi', 'Hindi'], ['ta', 'Tamil'], ['te', 'Telugu'], ['kn', 'Kannada'], ['ar', 'Arabic']];
+const LANGS = [['', 'Same as spoken audio (default — no auto-translation)'], ['en', 'English'], ['ml', 'Malayalam'], ['hi', 'Hindi'], ['ta', 'Tamil'], ['te', 'Telugu'], ['kn', 'Kannada'], ['ar', 'Arabic']];
 
 export default function SettingsPage() {
   const { data, isLoading, error } = useQuery({ queryKey: ['settings'], queryFn: () => api<S>('/settings') });

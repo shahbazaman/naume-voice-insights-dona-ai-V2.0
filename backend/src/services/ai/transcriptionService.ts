@@ -9,6 +9,19 @@ export interface NormalizedTranscript {
   model: string; mock: boolean; usage: { inputTokens?: number; outputTokens?: number };
 }
 
+const LANG_ALIASES: Record<string, string> = {
+  english: 'en', malayalam: 'ml', hindi: 'hi', tamil: 'ta', telugu: 'te', kannada: 'kn', arabic: 'ar',
+  marathi: 'mr', bengali: 'bn', gujarati: 'gu', punjabi: 'pa', urdu: 'ur', spanish: 'es', french: 'fr',
+};
+
+export function normalizeLanguageCode(raw: string): string {
+  const clean = raw.trim().toLowerCase();
+  if (LANG_ALIASES[clean]) return LANG_ALIASES[clean];
+  const primary = clean.split(/[-_]/)[0];
+  if (LANG_ALIASES[primary]) return LANG_ALIASES[primary];
+  return primary.slice(0, 10);
+}
+
 export async function transcribe(audio: { path: string; mimeType: string }): Promise<NormalizedTranscript> {
   const p = prompts.transcribe();
   const r = await aiProvider().generateJson({ task: 'transcribe', system: p.system, prompt: p.prompt, schema: TranscriptionSchema, audio });
@@ -24,7 +37,7 @@ export async function transcribe(audio: { path: string; mimeType: string }): Pro
   const roleBy = new Map(d.speakers.map((s) => [s.id, s.role]));
   const speakers = [...ids.entries()].map(([raw, id], i) => ({ id, label: `Speaker ${i + 1}`, role: roleBy.get(raw) ?? 'unknown' }));
   return {
-    language: d.language.toLowerCase().slice(0, 10), segments, speakers, model: r.model, mock: r.mock, usage: r.usage,
+    language: normalizeLanguageCode(d.language), segments, speakers, model: r.model, mock: r.mock, usage: r.usage,
     timestampsAvailable: useTimes && segments.some((s) => s.start !== undefined),
     fullText: segments.map((s) => `${speakers.find((x) => x.id === s.speakerId)?.label}: ${s.text}`).join('\n'),
   };

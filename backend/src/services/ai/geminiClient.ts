@@ -2,7 +2,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { z } from 'zod';
 import { GoogleGenAI, ThinkingLevel, createPartFromBase64, createPartFromUri, FileState, type Part, type ThinkingConfig } from '@google/genai';
 import { env } from '../../config/env.js';
-import { AiError, type AiProvider, type GenerateArgs, type GenerateResult } from './provider.js';
+import { AiError, type AiProvider, type AiTask, type GenerateArgs, type GenerateResult } from './provider.js';
 import { classifyError, withRetry } from './retry.js';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -26,9 +26,13 @@ export function toJsonSchema(schema: z.ZodType): unknown {
   return stripConstraints(z.toJSONSchema(schema));
 }
 
-/** Selects Gemini 3+ `thinkingLevel` vs Gemini 2.x `thinkingBudget` based on model name. */
-export function buildThinkingConfig(model: string, budget: number): ThinkingConfig | undefined {
+/** Selects Gemini 3+ `thinkingLevel` vs Gemini 2.x `thinkingBudget` based on model name and task. */
+export function buildThinkingConfig(model: string, budget: number, task?: AiTask): ThinkingConfig | undefined {
   if (/gemini-[3-9]/i.test(model)) {
+    if (task === 'transcribe') {
+      // Audio transcription needs at least LOW effort on Gemini 3.5+ to avoid skipping/truncating speech.
+      return budget === 0 ? { thinkingLevel: ThinkingLevel.LOW } : undefined;
+    }
     return budget === 0 ? { thinkingLevel: ThinkingLevel.MINIMAL } : undefined;
   }
   return { thinkingBudget: budget };
@@ -78,9 +82,10 @@ export class GeminiProvider implements AiProvider {
             systemInstruction: args.system,
             responseMimeType: 'application/json',
             responseJsonSchema: jsonSchema,
-            temperature: 0.2,
+            temperature: args.task === 'transcribe' ? 0 : 0.2,
+            ...(args.task === 'transcribe' ? { maxOutputTokens: 65536 } : {}),
           };
-          const thinking = this.thinkingUnsupported ? undefined : buildThinkingConfig(this.model, env().GEMINI_THINKING_BUDGET);
+          const thinking = this.thinkingUnsupported ? undefined : buildThinkingConfig(this.model, env().GEMINI_THINKING_BUDGET, args.task);
           const contents = extra ? [...parts, extra] : parts;
           try {
             return await this.ai.models.generateContent({

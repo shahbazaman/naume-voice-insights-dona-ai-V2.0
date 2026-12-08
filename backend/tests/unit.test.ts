@@ -14,7 +14,7 @@ import { MockProvider } from '../src/services/ai/mockProvider.js';
 import { toJsonSchema } from '../src/services/ai/geminiClient.js';
 import { CombinedAnalysisSchema, PerformanceSchema, SummarySchema, TranscriptionSchema } from '../src/services/ai/schemas.js';
 import { prompts, wrapTranscript } from '../src/services/ai/promptTemplates.js';
-import { formatCompactTranscript } from '../src/services/ai/transcriptionService.js';
+import { formatCompactTranscript, normalizeLanguageCode } from '../src/services/ai/transcriptionService.js';
 import { periodRange } from '../src/services/dashboardService.js';
 import { uploadUrlBody, registerBody, recordingsQuery, settingsBody } from '../src/validators/schemas.js';
 import type { AuthCtx } from '../src/middleware/auth.js';
@@ -197,11 +197,17 @@ describe('AI output validation and anti-fabrication', () => {
     expect(js).not.toMatch(/\$schema|minItems|maxItems|minLength|maxLength|minimum|maximum/);
     expect(js).toMatch(/"segments"/);
   });
-  it('caps template enhancement at 4000 chars and formats compact speaker IDs', () => {
+  it('caps template enhancement at 4000 chars, enforces verbatim native-language transcription, and formats compact speaker IDs', () => {
     const longEnh = 'x'.repeat(10_000);
     const p = prompts.analyze('S1: Hello', longEnh);
     expect(p.system.length).toBeLessThan(6000);
     expect(formatCompactTranscript([{ start: 2.4, speakerId: 'S1', text: 'Hello' }, { speakerId: 'S2', text: 'Hi' }])).toBe('[2s] S1: Hello\nS2: Hi');
+    const tp = prompts.transcribe();
+    expect(tp.system).toMatch(/EVERY SINGLE WORD/i);
+    expect(tp.system).toMatch(/NEVER translate/i);
+    expect(normalizeLanguageCode('Malayalam')).toBe('ml');
+    expect(normalizeLanguageCode('en-IN')).toBe('en');
+    expect(normalizeLanguageCode('ml')).toBe('ml');
   });
   it('mock provider output satisfies every schema (including combined analyze) and is flagged mock', async () => {
     const m = new MockProvider();

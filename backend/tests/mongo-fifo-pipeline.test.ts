@@ -660,6 +660,7 @@ describe('MongoDB FIFO queue, worker recovery, and 6 cost optimizations', () => 
 
     const { buildThinkingConfig } = await import('../src/services/ai/geminiClient.js');
     expect(buildThinkingConfig('gemini-3.5-flash-lite', 0)).toEqual({ thinkingLevel: 'MINIMAL' });
+    expect(buildThinkingConfig('gemini-3.5-flash-lite', 0, 'transcribe')).toEqual({ thinkingLevel: 'LOW' });
     expect(buildThinkingConfig('gemini-2.5-flash-lite', 0)).toEqual({ thinkingBudget: 0 });
   });
 });
