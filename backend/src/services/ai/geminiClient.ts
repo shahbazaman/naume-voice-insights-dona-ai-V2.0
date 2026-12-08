@@ -30,11 +30,12 @@ export function toJsonSchema(schema: z.ZodType): unknown {
 export function buildThinkingConfig(model: string, budget: number, task?: AiTask): ThinkingConfig | undefined {
   if (/gemini-[3-9]/i.test(model)) {
     if (task === 'transcribe') {
-      // Audio transcription needs at least LOW effort on Gemini 3.5+ to avoid skipping/truncating speech.
-      return budget === 0 ? { thinkingLevel: ThinkingLevel.LOW } : undefined;
+      // Audio transcription needs MEDIUM thinking effort on Gemini 3+ to avoid skipping words or syllables.
+      return budget === 0 ? { thinkingLevel: ThinkingLevel.MEDIUM } : undefined;
     }
     return budget === 0 ? { thinkingLevel: ThinkingLevel.MINIMAL } : undefined;
   }
+  if (task === 'transcribe' && budget === 0) return undefined;
   return { thinkingBudget: budget };
 }
 
@@ -43,10 +44,19 @@ export class GeminiProvider implements AiProvider {
   readonly name = 'gemini';
   private ai = new GoogleGenAI({ apiKey: env().GEMINI_API_KEY!, httpOptions: { timeout: 180_000 } });
   private model = env().GEMINI_MODEL;
-  private thinkingUnsupported = false;
+  private transcribeModel = env().GEMINI_TRANSCRIBE_MODEL || env().GEMINI_MODEL;
+  private thinkingUnsupported = new Set<string>();
+  private audioTimestampUnsupported = new Set<string>();
 
   async verifyModel() {
-    try { await this.ai.models.get({ model: this.model }); } catch (e) { throw classifyError(e); }
+    try {
+      await this.ai.models.get({ model: this.model });
+      if (this.transcribeModel !== this.model) {
+        await this.ai.models.get({ model: this.transcribeModel });
+      }
+    } catch (e) {
+      throw classifyError(e);
+    }
   }
 
   async generateJson<T>(args: GenerateArgs<T>): Promise<GenerateResult<T>> {
@@ -76,6 +86,7 @@ export class GeminiProvider implements AiProvider {
       parts.push(args.prompt);
       const jsonSchema = toJsonSchema(args.schema);
 
+      const targetModel = args.task === 'transcribe' ? this.transcribeModel : this.model;
       const call = async (extra = ''): Promise<GenerateResult<T>> => {
         const resp = await withRetry(async () => {
           const baseConfig = {
@@ -85,22 +96,46 @@ export class GeminiProvider implements AiProvider {
             temperature: args.task === 'transcribe' ? 0 : 0.2,
             ...(args.task === 'transcribe' ? { maxOutputTokens: 65536 } : {}),
           };
-          const thinking = this.thinkingUnsupported ? undefined : buildThinkingConfig(this.model, env().GEMINI_THINKING_BUDGET, args.task);
+          const thinking = this.thinkingUnsupported.has(targetModel)
+            ? undefined
+            : buildThinkingConfig(targetModel, env().GEMINI_THINKING_BUDGET, args.task);
+          const useAudioTs = args.task === 'transcribe' && !this.audioTimestampUnsupported.has(targetModel);
           const contents = extra ? [...parts, extra] : parts;
           try {
             return await this.ai.models.generateContent({
-              model: this.model,
+              model: targetModel,
               contents,
               config: {
                 ...baseConfig,
                 ...(thinking ? { thinkingConfig: thinking } : {}),
+                ...(useAudioTs ? { audioTimestamp: true } : {}),
               },
             });
           } catch (err) {
-            const e = err as { status?: number; message?: string };
-            if (!this.thinkingUnsupported && thinking && e?.status === 400) {
-              this.thinkingUnsupported = true;
-              return await this.ai.models.generateContent({ model: this.model, contents, config: baseConfig });
+            const e = err as { status?: number };
+            if ((thinking || useAudioTs) && e?.status === 400) {
+              if (useAudioTs) {
+                this.audioTimestampUnsupported.add(targetModel);
+                try {
+                  return await this.ai.models.generateContent({
+                    model: targetModel,
+                    contents,
+                    config: {
+                      ...baseConfig,
+                      ...(thinking ? { thinkingConfig: thinking } : {}),
+                    },
+                  });
+                } catch (err2) {
+                  const e2 = err2 as { status?: number };
+                  if (thinking && e2?.status === 400) {
+                    this.thinkingUnsupported.add(targetModel);
+                    return await this.ai.models.generateContent({ model: targetModel, contents, config: baseConfig });
+                  }
+                  throw err2;
+                }
+              }
+              this.thinkingUnsupported.add(targetModel);
+              return await this.ai.models.generateContent({ model: targetModel, contents, config: baseConfig });
             }
             throw err;
           }
@@ -110,7 +145,7 @@ export class GeminiProvider implements AiProvider {
         if (!parsed.success) throw new AiError('AI returned output that failed schema validation', false, 'invalid_output');
         const meta = resp.usageMetadata as { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number } | undefined;
         return {
-          data: parsed.data, model: this.model, mock: false,
+          data: parsed.data, model: targetModel, mock: false,
           usage: {
             inputTokens: meta?.promptTokenCount,
             outputTokens: meta?.candidatesTokenCount != null ? meta.candidatesTokenCount + (meta.thoughtsTokenCount ?? 0) : undefined,

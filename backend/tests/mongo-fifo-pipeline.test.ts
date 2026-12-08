@@ -634,14 +634,14 @@ describe('MongoDB FIFO queue, worker recovery, and 6 cost optimizations', () => 
     });
   });
 
-  it('GeminiProvider sends thinkingLevel=MINIMAL for Gemini 3.5+ and falls back cleanly on 400 invalid argument', async () => {
+  it('GeminiProvider sends thinkingLevel=MINIMAL for Gemini 3.5+ text, MEDIUM + audioTimestamp for transcribe, and falls back cleanly on 400', async () => {
     const gp = new GeminiProvider();
     const calls: unknown[] = [];
     const fakeClient = {
       models: {
-        generateContent: vi.fn(async (req: { config?: { thinkingConfig?: { thinkingBudget?: number; thinkingLevel?: string } } }) => {
-          calls.push(req.config?.thinkingConfig);
-          if (req.config?.thinkingConfig !== undefined) {
+        generateContent: vi.fn(async (req: { config?: { thinkingConfig?: { thinkingBudget?: number; thinkingLevel?: string }; audioTimestamp?: boolean } }) => {
+          calls.push({ thinkingConfig: req.config?.thinkingConfig, audioTimestamp: req.config?.audioTimestamp });
+          if (req.config?.thinkingConfig !== undefined || req.config?.audioTimestamp !== undefined) {
             throw Object.assign(new Error('Request contains an invalid argument.'), { status: 400 });
           }
           return {
@@ -654,13 +654,14 @@ describe('MongoDB FIFO queue, worker recovery, and 6 cost optimizations', () => 
     (gp as unknown as { ai: unknown }).ai = fakeClient;
     const { TranslationSchema } = await import('../src/services/ai/schemas.js');
     const out = await gp.generateJson({ task: 'translate', system: 's', prompt: 'p', schema: TranslationSchema });
-    expect(calls).toEqual([{ thinkingLevel: 'MINIMAL' }, undefined]);
+    expect(calls).toEqual([{ thinkingConfig: { thinkingLevel: 'MINIMAL' }, audioTimestamp: undefined }, { thinkingConfig: undefined, audioTimestamp: undefined }]);
     expect(out.data.segments[0].text).toBe('hola');
     expect(out.usage).toEqual({ inputTokens: 10, outputTokens: 5 });
 
     const { buildThinkingConfig } = await import('../src/services/ai/geminiClient.js');
     expect(buildThinkingConfig('gemini-3.5-flash-lite', 0)).toEqual({ thinkingLevel: 'MINIMAL' });
-    expect(buildThinkingConfig('gemini-3.5-flash-lite', 0, 'transcribe')).toEqual({ thinkingLevel: 'LOW' });
+    expect(buildThinkingConfig('gemini-3.5-flash-lite', 0, 'transcribe')).toEqual({ thinkingLevel: 'MEDIUM' });
     expect(buildThinkingConfig('gemini-2.5-flash-lite', 0)).toEqual({ thinkingBudget: 0 });
+    expect(buildThinkingConfig('gemini-2.5-flash-lite', 0, 'transcribe')).toBeUndefined();
   });
 });

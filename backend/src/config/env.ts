@@ -32,6 +32,7 @@ const schema = z
     AI_MODE: z.enum(['mock', 'gemini']).default('mock'),
     GEMINI_API_KEY: optStr,
     GEMINI_MODEL: z.string().default('gemini-3.5-flash'),
+    GEMINI_TRANSCRIBE_MODEL: optStr,
     GEMINI_THINKING_BUDGET: z.coerce.number().int().min(0).default(0),
     MIN_AI_DURATION_SEC: z.coerce.number().int().min(0).default(10),
     AUDIO_RETENTION_DAYS: z.coerce.number().int().min(1).default(30),

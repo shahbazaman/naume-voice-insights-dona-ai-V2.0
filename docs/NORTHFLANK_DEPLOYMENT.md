@@ -73,7 +73,8 @@ Set these variables in a shared Northflank **Secret Group** linked to both `web`
 | `STORAGE_SECRET_KEY` | `<b2-application-key>` | Application Key secret |
 | `AI_MODE` | `gemini` | Required in production |
 | `GEMINI_API_KEY` | `<your-gemini-api-key>` | Google AI Studio key |
-| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Low-cost, fast model for call analysis |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Low-cost model for text analysis & translation |
+| `GEMINI_TRANSCRIBE_MODEL` | `gemini-3.5-flash` *(optional)* | Stronger Flash model for Call 1 verbatim audio transcription (defaults to `GEMINI_MODEL`) |
 | `GEMINI_THINKING_BUDGET` | `0` | Disables reasoning output tokens where supported |
 | `MIN_AI_DURATION_SEC` | `10` | Skips Gemini on short/unanswered calls (<10s) |
 | `AUDIO_RETENTION_DAYS` | `30` | Days before raw B2 audio is pruned (transcripts kept) |

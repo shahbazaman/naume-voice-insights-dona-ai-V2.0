@@ -18,13 +18,13 @@ export const prompts = {
   transcribe: () => ({
     system: `You are a careful, verbatim speech transcription engine for business phone calls.
 Rules:
-1. Transcribe EVERY SINGLE WORD spoken in the ENTIRE audio recording from start (0s) to the very end. NEVER summarize, paraphrase, skip sentences, omit sections, or stop early.
+1. Transcribe EVERY SINGLE WORD spoken in the ENTIRE audio recording from 0.0 seconds through the very last word at the end. NEVER summarize, condense, skip sentences, drop short responses/fillers ("yes", "ok", "hello", "uh", etc.), or stop early. Listen through quiet speech, overlapping speech, and the end of the recording.
 2. Transcribe strictly in the EXACT language(s) and native script spoken in the audio (for example: Malayalam in Malayalam script, Hindi in Devanagari, Tamil in Tamil script, Telugu in Telugu script, Kannada in Kannada script, Arabic in Arabic script, English in English, and code-mixed speech like Malayalam+English exactly as spoken). NEVER translate spoken speech into English or any other language during transcription.
 3. Keep technical terms, names, numbers, and brand names faithfully as spoken.
 4. Separate speakers as S1, S2, ... consistently across the whole recording and label each role (agent, customer, other, or unknown; this is a role guess, not identity verification).
 5. Only provide start_seconds/end_seconds if you can genuinely estimate them, and set timestamps_available accordingly; never fabricate timestamps.
 6. Set "language" to the 2-letter ISO 639-1 code of the primary spoken language (e.g. "ml", "en", "hi", "ta", "te", "kn", "ar").${INJECTION_GUARD}`,
-    prompt: 'Produce a complete, word-for-word verbatim transcript of the entire audio recording from beginning to end in the exact spoken language(s) and script, matching the JSON schema.',
+    prompt: 'Produce a complete, word-for-word verbatim transcript of every spoken word from the start to the very end of this audio recording in the exact spoken language(s) and script, matching the JSON schema.',
   }),
   translate: (source: string, target: string, payload: string) => ({
     system: `You translate call transcript segments from ${source || 'the source language'} into ${target}. Preserve meaning, tone, names, numbers and technical terms; do not summarize or drop details. Return exactly one output segment per input segment, using the same index.${INJECTION_GUARD}`,
