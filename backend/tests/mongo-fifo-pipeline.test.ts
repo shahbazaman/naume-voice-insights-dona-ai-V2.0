@@ -660,27 +660,32 @@ describe('MongoDB FIFO queue, worker recovery, and 6 cost optimizations', () => 
 
     const { buildThinkingConfig } = await import('../src/services/ai/geminiClient.js');
     expect(buildThinkingConfig('gemini-3.5-flash-lite', 0)).toEqual({ thinkingLevel: 'MINIMAL' });
-    expect(buildThinkingConfig('gemini-3.5-flash-lite', 0, 'transcribe')).toEqual({ thinkingLevel: 'MEDIUM' });
+    expect(buildThinkingConfig('gemini-3.5-flash-lite', 0, 'transcribe')).toEqual({ thinkingLevel: 'HIGH' });
     expect(buildThinkingConfig('gemini-2.5-flash-lite', 0)).toEqual({ thinkingBudget: 0 });
     expect(buildThinkingConfig('gemini-2.5-flash-lite', 0, 'transcribe')).toBeUndefined();
 
-    // Verify transcribe task sends MEDIUM thinking and never sends Developer-API-incompatible audioTimestamp.
+    // Verify transcribe generateText sends HIGH thinking, plain text mode, and falls back from HIGH -> MEDIUM cleanly on 400.
     const gpTranscribe = new GeminiProvider();
     const tCalls: unknown[] = [];
     (gpTranscribe as unknown as { ai: unknown }).ai = {
       models: {
-        generateContent: vi.fn(async (req: { config?: { thinkingConfig?: unknown; audioTimestamp?: unknown; temperature?: number; maxOutputTokens?: number } }) => {
-          tCalls.push({ thinkingConfig: req.config?.thinkingConfig, audioTimestamp: req.config?.audioTimestamp, temperature: req.config?.temperature, maxOutputTokens: req.config?.maxOutputTokens });
+        generateContent: vi.fn(async (req: { config?: { thinkingConfig?: { thinkingLevel?: string }; audioTimestamp?: unknown; responseMimeType?: string; temperature?: number; maxOutputTokens?: number } }) => {
+          tCalls.push({ thinkingConfig: req.config?.thinkingConfig, audioTimestamp: req.config?.audioTimestamp, responseMimeType: req.config?.responseMimeType, temperature: req.config?.temperature, maxOutputTokens: req.config?.maxOutputTokens });
+          if (req.config?.thinkingConfig?.thinkingLevel === 'HIGH') {
+            throw Object.assign(new Error('HIGH not supported'), { status: 400 });
+          }
           return {
-            text: JSON.stringify({ language: 'ml', timestamps_available: false, speakers: [{ id: 'Speaker 1', role: 'agent' }], segments: [{ speaker: 'Speaker 1', text: 'ഹലോ' }] }),
+            text: 'LANG: ml\nSPEAKERS: S1=agent\nTRANSCRIPT:\nS1: ഹലോ നമസ്കാരം',
             usageMetadata: { promptTokenCount: 20, candidatesTokenCount: 12 },
           };
         }),
       },
     };
-    const { TranscriptionSchema } = await import('../src/services/ai/schemas.js');
-    const tOut = await gpTranscribe.generateJson({ task: 'transcribe', system: 's', prompt: 'p', schema: TranscriptionSchema });
-    expect(tCalls).toEqual([{ thinkingConfig: { thinkingLevel: 'MEDIUM' }, audioTimestamp: undefined, temperature: 0, maxOutputTokens: 65536 }]);
-    expect(tOut.data.language).toBe('ml');
+    const tOut = await gpTranscribe.generateText({ task: 'transcribe', system: 's', prompt: 'p' });
+    expect(tCalls).toEqual([
+      { thinkingConfig: { thinkingLevel: 'HIGH' }, audioTimestamp: undefined, responseMimeType: 'text/plain', temperature: 0, maxOutputTokens: 65536 },
+      { thinkingConfig: { thinkingLevel: 'MEDIUM' }, audioTimestamp: undefined, responseMimeType: 'text/plain', temperature: 0, maxOutputTokens: 65536 },
+    ]);
+    expect(tOut.data).toContain('ഹലോ നമസ്കാരം');
   });
 });

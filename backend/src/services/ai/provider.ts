@@ -6,10 +6,15 @@ export interface GenerateArgs<T> {
   task: AiTask; system: string; prompt: string; schema: ZodType<T>;
   audio?: { path: string; mimeType: string };
 }
+export interface GenerateTextArgs {
+  task: AiTask; system: string; prompt: string;
+  audio?: { path: string; mimeType: string };
+}
 export interface GenerateResult<T> { data: T; usage: Usage; model: string; mock: boolean }
 export interface AiProvider {
   readonly name: string;
   generateJson<T>(args: GenerateArgs<T>): Promise<GenerateResult<T>>;
+  generateText?(args: GenerateTextArgs): Promise<GenerateResult<string>>;
   verifyModel?(): Promise<void>;
 }
 /** `transient` errors are retried by the queue; permanent ones fail the recording immediately. */

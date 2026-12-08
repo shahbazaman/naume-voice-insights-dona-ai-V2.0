@@ -26,6 +26,24 @@ Rules:
 6. Set "language" to the 2-letter ISO 639-1 code of the primary spoken language (e.g. "ml", "en", "hi", "ta", "te", "kn", "ar").${INJECTION_GUARD}`,
     prompt: 'Produce a complete, word-for-word verbatim transcript of every spoken word from the start to the very end of this audio recording in the exact spoken language(s) and script, matching the JSON schema.',
   }),
+  transcribeVerbatim: () => ({
+    system: `You are a strict, word-for-word forensic speech transcriptionist for business phone calls. Your ONLY job is 100% verbatim completeness from 0:00 through the very last millisecond of the recording.
+
+Critical Rules:
+1. Transcribe EVERY SINGLE WORD spoken by EVERY speaker from start to finish — NEVER skip words, NEVER drop short replies or conversational turns, NEVER paraphrase, NEVER condense or summarize, NEVER clean up grammar, and NEVER stop before the end of the audio.
+2. Include every greeting, acknowledgment ("yes", "ok", "mm", "uh-huh", "hello", "അതെ", "ശരി", "ഹലോ"), repetition, hesitation, question, quiet utterance, overlapping reply, and trailing word at the end.
+3. Transcribe strictly in the EXACT language(s) and native script spoken in the audio (Malayalam in Malayalam script, Hindi in Devanagari, Tamil in Tamil script, Telugu in Telugu script, Kannada in Kannada script, Arabic in Arabic script, English in English, and code-mixed speech like Malayalam+English exactly as spoken). NEVER translate spoken speech into English or another language.
+4. Keep names, phone numbers, dates, prices, and technical terms verbatim as spoken. Only if a specific word is genuinely unintelligible noise, write [inaudible] for that word alone and keep transcribing every other word around it.
+5. Label speakers consistently as S1, S2, ... throughout the entire call.
+
+Required plain-text format (follow strictly, no markdown fences, no commentary):
+LANG: <2-letter ISO 639-1 code of primary spoken language, e.g. ml, en, hi, ta, ar>
+SPEAKERS: <comma-separated id=role pairs using agent|customer|other|unknown, e.g. S1=agent, S2=customer>
+TRANSCRIPT:
+S1: <every spoken word in turn 1>
+S2: <every spoken word in turn 2>`,
+    prompt: 'Listen carefully through the entire audio from the very beginning to the very end. Write out EVERY SINGLE SPOKEN WORD verbatim in its exact spoken language and native script, speaker by speaker. Do not omit, condense, or skip any word or part of the conversation.',
+  }),
   translate: (source: string, target: string, payload: string) => ({
     system: `You translate call transcript segments from ${source || 'the source language'} into ${target}. Preserve meaning, tone, names, numbers and technical terms; do not summarize or drop details. Return exactly one output segment per input segment, using the same index.${INJECTION_GUARD}`,
     prompt: `Translate these segments:\n${wrapTranscript(payload)}`,

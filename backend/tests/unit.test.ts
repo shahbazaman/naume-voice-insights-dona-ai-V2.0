@@ -14,7 +14,7 @@ import { MockProvider } from '../src/services/ai/mockProvider.js';
 import { toJsonSchema } from '../src/services/ai/geminiClient.js';
 import { CombinedAnalysisSchema, PerformanceSchema, SummarySchema, TranscriptionSchema } from '../src/services/ai/schemas.js';
 import { prompts, wrapTranscript } from '../src/services/ai/promptTemplates.js';
-import { formatCompactTranscript, normalizeLanguageCode } from '../src/services/ai/transcriptionService.js';
+import { formatCompactTranscript, normalizeLanguageCode, parseVerbatimTranscript } from '../src/services/ai/transcriptionService.js';
 import { periodRange } from '../src/services/dashboardService.js';
 import { uploadUrlBody, registerBody, recordingsQuery, settingsBody } from '../src/validators/schemas.js';
 import type { AuthCtx } from '../src/middleware/auth.js';
@@ -271,5 +271,41 @@ describe('auto-retry and minAiDurationSec settings validation', () => {
     expect(badInterval.success).toBe(false);
     const badMinDur = settingsBody.safeParse({ minAiDurationSec: 999 });
     expect(badMinDur.success).toBe(false);
+  });
+});
+
+describe('verbatim plain-text transcript parser', () => {
+  it('parses LANG, SPEAKERS, speaker turns, timestamps, continuation lines, and native scripts without dropping words', () => {
+    const parsed = parseVerbatimTranscript([
+      'LANG: Malayalam',
+      'SPEAKERS: S1=agent, S2=customer',
+      'TRANSCRIPT:',
+      'S1: ഹലോ സർ, Good morning!',
+      'continued line without prefix',
+      '[0:12] S2: അതെ നമസ്കാരം, എനിക്ക് ഒരു query ഉണ്ട്',
+    ].join('\n'));
+    expect(parsed.language).toBe('ml');
+    expect(parsed.speakers).toEqual([
+      { id: 'S1', label: 'Speaker 1', role: 'agent' },
+      { id: 'S2', label: 'Speaker 2', role: 'customer' },
+    ]);
+    expect(parsed.segments).toEqual([
+      { speakerId: 'S1', text: 'ഹലോ സർ, Good morning! continued line without prefix' },
+      { speakerId: 'S2', text: 'അതെ നമസ്കാരം, എനിക്ക് ഒരു query ഉണ്ട്', start: 12 },
+    ]);
+    expect(parsed.timestampsAvailable).toBe(true);
+    expect(parsed.fullText).toContain('continued line without prefix');
+  });
+
+  it('handles unlabelled plain text or JSON fallback cleanly', () => {
+    const plain = parseVerbatimTranscript('First sentence spoken.\nSecond sentence spoken.');
+    expect(plain.segments).toEqual([{ speakerId: 'S1', text: 'First sentence spoken. Second sentence spoken.' }]);
+    const json = parseVerbatimTranscript(JSON.stringify({
+      language: 'hi', timestamps_available: false,
+      speakers: [{ id: 'S1', role: 'agent' }],
+      segments: [{ speaker: 'S1', text: 'नमस्ते' }],
+    }));
+    expect(json.language).toBe('hi');
+    expect(json.segments[0].text).toBe('नमस्ते');
   });
 });
