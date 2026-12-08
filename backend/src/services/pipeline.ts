@@ -13,6 +13,7 @@ import { formatCompactTranscript, transcribe } from './ai/transcriptionService.j
 import { translateSegments } from './ai/translationService.js';
 import { analyzeCall, deriveHeadline } from './ai/analysisServices.js';
 import { MIME_BY_KIND, detectAudioKind } from '../utils/audio.js';
+import { enhanceAudioForTranscription } from '../utils/audioEnhance.js';
 import { notifyProcessingExhausted } from './notificationService.js';
 import { logger } from '../utils/logger.js';
 
@@ -101,7 +102,8 @@ export async function processRecording(recordingId: string, opts: { isLastAttemp
         return 'skipped';
       }
 
-      const t = await transcribe({ path: file, mimeType: meta.mimeType });
+      const aiAudio = await enhanceAudioForTranscription(file, meta.mimeType, tmp!);
+      const t = await transcribe({ path: aiAudio.path, mimeType: aiAudio.mimeType });
       transcript = await Transcript.findOneAndUpdate(
         { recordingId: rec._id },
         { $setOnInsert: { recordingId: rec._id, organizationId: orgId, originalLanguage: t.language, fullText: t.fullText, segments: t.segments, speakers: t.speakers, timestampsAvailable: t.timestampsAvailable, model: t.model, usage: t.usage } },

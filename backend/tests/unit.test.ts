@@ -1,6 +1,10 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parseEnv } from '../src/config/env.js';
 import { ALLOWED_EXT, isAllowedClientMime, sniffAudio, safeDisplayName, extOf } from '../src/utils/audio.js';
+import { SPEECH_ENHANCE_FILTER, enhanceAudioForTranscription } from '../src/utils/audioEnhance.js';
 import { sanitizeDeep } from '../src/utils/sanitize.js';
 import { signLocal, verifyLocal } from '../src/services/storage/signing.js';
 import { GridFsStorage } from '../src/services/storage/gridfs.js';
@@ -307,5 +311,43 @@ describe('verbatim plain-text transcript parser', () => {
     }));
     expect(json.language).toBe('hi');
     expect(json.segments[0].text).toBe('नमस्ते');
+  });
+});
+
+describe('free local ffmpeg audio noise reduction', () => {
+  it('defaults AUDIO_DENOISE_ENABLED to true and respects false', () => {
+    expect(parseEnv({ ...base }).AUDIO_DENOISE_ENABLED).toBe(true);
+    expect(parseEnv({ ...base, AUDIO_DENOISE_ENABLED: 'false' }).AUDIO_DENOISE_ENABLED).toBe(false);
+  });
+
+  it('enhances to 16 kHz mono FLAC with noise reduction + dynaudnorm and falls back cleanly on ENOENT or disabled', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'enh-'));
+    try {
+      const src = path.join(dir, 'audio.bin');
+      await writeFile(src, Buffer.alloc(512));
+
+      const disabled = await enhanceAudioForTranscription(src, 'audio/mpeg', dir, { enabled: false });
+      expect(disabled).toEqual({ path: src, mimeType: 'audio/mpeg', enhanced: false });
+
+      const missing = await enhanceAudioForTranscription(src, 'audio/mpeg', dir, {
+        enabled: true,
+        runner: async () => { throw Object.assign(new Error('spawn ffmpeg ENOENT'), { code: 'ENOENT' }); },
+      });
+      expect(missing).toEqual({ path: src, mimeType: 'audio/mpeg', enhanced: false });
+
+      let seenArgs: string[] = [];
+      const ok = await enhanceAudioForTranscription(src, 'audio/mpeg', dir, {
+        enabled: true,
+        runner: async (args) => {
+          seenArgs = args;
+          await writeFile(args[args.length - 1], Buffer.alloc(1024));
+        },
+      });
+      expect(ok).toEqual({ path: path.join(dir, 'enhanced.flac'), mimeType: 'audio/flac', enhanced: true });
+      expect(seenArgs).toContain(SPEECH_ENHANCE_FILTER);
+      expect(seenArgs).toContain('flac');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

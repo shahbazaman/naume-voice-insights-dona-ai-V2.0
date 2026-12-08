@@ -15,6 +15,8 @@ RUN npm run build --prefix backend && npm run build --prefix frontend
 FROM node:24-alpine AS runner
 WORKDIR /app
 
+RUN apk add --no-cache ffmpeg
+
 ENV NODE_ENV=production
 ENV PORT=4000
 ENV SERVE_FRONTEND=true

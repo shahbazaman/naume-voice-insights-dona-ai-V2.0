@@ -35,6 +35,7 @@ const schema = z
     GEMINI_TRANSCRIBE_MODEL: optStr,
     GEMINI_THINKING_BUDGET: z.coerce.number().int().min(0).default(0),
     MIN_AI_DURATION_SEC: z.coerce.number().int().min(0).default(10),
+    AUDIO_DENOISE_ENABLED: z.enum(['true', 'false']).default('true').transform((v) => v === 'true'),
     AUDIO_RETENTION_DAYS: z.coerce.number().int().min(1).default(30),
     DELETE_AUDIO_ON_SUCCESS: bool,
     MAX_UPLOAD_MB: z.coerce.number().positive().default(500),

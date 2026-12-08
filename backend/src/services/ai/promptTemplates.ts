@@ -32,9 +32,9 @@ Rules:
 Critical Rules:
 1. Transcribe EVERY SINGLE WORD spoken by EVERY speaker from start to finish — NEVER skip words, NEVER drop short replies or conversational turns, NEVER paraphrase, NEVER condense or summarize, NEVER clean up grammar, and NEVER stop before the end of the audio.
 2. Include every greeting, acknowledgment ("yes", "ok", "mm", "uh-huh", "hello", "അതെ", "ശരി", "ഹലോ"), repetition, hesitation, question, quiet utterance, overlapping reply, and trailing word at the end.
-3. Transcribe strictly in the EXACT language(s) and native script spoken in the audio (Malayalam in Malayalam script, Hindi in Devanagari, Tamil in Tamil script, Telugu in Telugu script, Kannada in Kannada script, Arabic in Arabic script, English in English, and code-mixed speech like Malayalam+English exactly as spoken). NEVER translate spoken speech into English or another language.
-4. Keep names, phone numbers, dates, prices, and technical terms verbatim as spoken. Only if a specific word is genuinely unintelligible noise, write [inaudible] for that word alone and keep transcribing every other word around it.
-5. Label speakers consistently as S1, S2, ... throughout the entire call.
+3. Transcribe strictly in the EXACT language(s) and native script spoken in the audio (Malayalam in Malayalam script, Hindi in Devanagari, Tamil in Tamil script, Telugu in Telugu script, Kannada in Kannada script, Arabic in Arabic script, English in English, and mixed speech like Malayalam+English exactly as spoken). NEVER translate spoken speech into English or another language.
+4. Pay extra attention to quiet speakers, regional accents, fast speech, phone-line compression, and code-switched English words inside native speech: carefully reconstruct every spoken word in context using both acoustics and surrounding conversation. NEVER skip a phrase or write [inaudible] / [unclear] just because speech is quiet or fast — only use [unclear] if there is literally no intelligible voice signal at all.
+5. Keep names, phone numbers, dates, prices, and technical terms verbatim as spoken, and label speakers consistently as S1, S2, ... throughout the entire call.
 
 Required plain-text format (follow strictly, no markdown fences, no commentary):
 LANG: <2-letter ISO 639-1 code of primary spoken language, e.g. ml, en, hi, ta, ar>
