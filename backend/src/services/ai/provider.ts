@@ -14,5 +14,8 @@ export interface AiProvider {
 }
 /** `transient` errors are retried by the queue; permanent ones fail the recording immediately. */
 export class AiError extends Error {
-  constructor(message: string, public transient: boolean, public code = 'ai_error') { super(message); }
+  constructor(message: string, public transient: boolean, public code = 'ai_error', cause?: unknown) {
+    super(message, cause !== undefined ? { cause } : undefined);
+    this.name = 'AiError';
+  }
 }

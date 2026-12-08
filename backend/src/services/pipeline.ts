@@ -7,7 +7,7 @@ import { env } from '../config/env.js';
 import { AIAnalysis, Organization, Recording, Summary, Template, Transcript, Translation, User, UserGroup } from '../models/index.js';
 import { storage } from './storage/index.js';
 import { AiError } from './ai/provider.js';
-import { classifyError } from './ai/retry.js';
+import { classifyError, scrubErrorText } from './ai/retry.js';
 import { estimateCostUsd } from './ai/index.js';
 import { formatCompactTranscript, transcribe } from './ai/transcriptionService.js';
 import { translateSegments } from './ai/translationService.js';
@@ -196,20 +196,25 @@ export async function processRecording(recordingId: string, opts: { isLastAttemp
     return 'done';
   } catch (e) {
     const err = classifyError(e);
-    const raw = e as { name?: string; code?: string; status?: number; statusCode?: number; message?: string; $metadata?: { httpStatusCode?: number } } | undefined;
-    const rawMsg = (raw?.message ?? '')
-      .replace(/AIza[0-9A-Za-z_-]{10,}|AQ\.[0-9A-Za-z_-]{10,}/g, '[redacted]')
-      .replace(/([?&](?:key|X-Amz-Signature|X-Amz-Credential)=)[^&\s]+/gi, '$1[redacted]')
-      .slice(0, 240);
+    const root = (e instanceof AiError && e.cause !== undefined ? e.cause : e) as {
+      name?: string; code?: string | number; status?: number; statusCode?: number;
+      message?: string; stack?: string; $metadata?: { httpStatusCode?: number };
+      cause?: { name?: string; code?: string | number; message?: string };
+    } | undefined;
+    const rawMsg = scrubErrorText(root?.message ?? (typeof root === 'string' ? root : '')).slice(0, 300);
+    const rawCause = scrubErrorText(root?.cause?.message ?? '').slice(0, 200);
+    const rawStack = scrubErrorText(root?.stack ?? '').split('\n').slice(0, 4).join(' | ').slice(0, 400);
     logger.warn(
       {
         recordingId,
         code: err.code,
         transient: err.transient,
-        rawName: raw?.name,
-        rawCode: raw?.code,
-        httpStatus: raw?.status ?? raw?.statusCode ?? raw?.$metadata?.httpStatusCode,
+        rawName: root?.name,
+        rawCode: root?.code ?? root?.cause?.code,
+        httpStatus: root?.status ?? root?.statusCode ?? root?.$metadata?.httpStatusCode,
         rawMsg: rawMsg || undefined,
+        rawCause: rawCause || undefined,
+        rawStack: err.code === 'unknown' ? rawStack || undefined : undefined,
       },
       'processing error',
     );
