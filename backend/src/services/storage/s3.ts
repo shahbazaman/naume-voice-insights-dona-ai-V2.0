@@ -13,7 +13,9 @@ export class S3Storage implements StorageProvider {
     region: env().STORAGE_REGION,
     endpoint: env().STORAGE_ENDPOINT || undefined,
     forcePathStyle: Boolean(env().STORAGE_ENDPOINT),
-    credentials: { accessKeyId: env().STORAGE_ACCESS_KEY!, secretAccessKey: env().STORAGE_SECRET_KEY! },
+    requestChecksumCalculation: 'WHEN_REQUIRED',
+    responseChecksumValidation: 'WHEN_REQUIRED',
+    credentials: { accessKeyId: env().STORAGE_ACCESS_KEY!.trim(), secretAccessKey: env().STORAGE_SECRET_KEY!.trim() },
   });
   private bucket = env().STORAGE_BUCKET!;
 
