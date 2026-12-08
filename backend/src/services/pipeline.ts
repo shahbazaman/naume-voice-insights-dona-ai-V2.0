@@ -196,7 +196,23 @@ export async function processRecording(recordingId: string, opts: { isLastAttemp
     return 'done';
   } catch (e) {
     const err = classifyError(e);
-    logger.warn({ recordingId, code: err.code, transient: err.transient }, 'processing error'); // never log content
+    const raw = e as { name?: string; code?: string; status?: number; statusCode?: number; message?: string; $metadata?: { httpStatusCode?: number } } | undefined;
+    const rawMsg = (raw?.message ?? '')
+      .replace(/AIza[0-9A-Za-z_-]{10,}|AQ\.[0-9A-Za-z_-]{10,}/g, '[redacted]')
+      .replace(/([?&](?:key|X-Amz-Signature|X-Amz-Credential)=)[^&\s]+/gi, '$1[redacted]')
+      .slice(0, 240);
+    logger.warn(
+      {
+        recordingId,
+        code: err.code,
+        transient: err.transient,
+        rawName: raw?.name,
+        rawCode: raw?.code,
+        httpStatus: raw?.status ?? raw?.statusCode ?? raw?.$metadata?.httpStatusCode,
+        rawMsg: rawMsg || undefined,
+      },
+      'processing error',
+    );
     const final = !err.transient || opts.isLastAttempt;
     if (!final) {
       await Recording.updateOne({ _id: rec._id }, { status: 'pending', error: err.message.slice(0, 480) });
