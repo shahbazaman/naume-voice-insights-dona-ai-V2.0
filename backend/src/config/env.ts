@@ -33,7 +33,7 @@ const schema = z
     GEMINI_API_KEY: optStr,
     GEMINI_MODEL: z.string().default('gemini-3.5-flash'),
     GEMINI_THINKING_BUDGET: z.coerce.number().int().min(0).default(0),
-    MIN_AI_DURATION_SEC: z.coerce.number().int().min(0).default(30),
+    MIN_AI_DURATION_SEC: z.coerce.number().int().min(0).default(10),
     AUDIO_RETENTION_DAYS: z.coerce.number().int().min(1).default(30),
     DELETE_AUDIO_ON_SUCCESS: bool,
     MAX_UPLOAD_MB: z.coerce.number().positive().default(500),

@@ -14,7 +14,7 @@ export default function SettingsPage() {
   const [f, setF] = useState<S | null>(null);
   useEffect(() => { if (data) setF(data); }, [data]);
   const save = useApiMutation<S>({ path: '/settings', method: 'PUT', invalidate: ['settings', 'dash'], success: 'Settings saved',
-    body: (s) => ({ demoMode: s.demoMode, queue: s.queue, defaultTranslationLanguage: s.defaultTranslationLanguage, retentionDays: s.retentionDays, minAiDurationSec: s.minAiDurationSec ?? 30, notifyOnFailure: s.notifyOnFailure }) });
+    body: (s) => ({ demoMode: s.demoMode, queue: s.queue, defaultTranslationLanguage: s.defaultTranslationLanguage, retentionDays: s.retentionDays, minAiDurationSec: s.minAiDurationSec ?? 10, notifyOnFailure: s.notifyOnFailure }) });
   if (isLoading || !f) return <PageLoader />;
   const num = (k: keyof S['queue']) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, queue: { ...f.queue, [k]: Number(e.target.value) } });
   return (
@@ -30,7 +30,7 @@ export default function SettingsPage() {
       <Card><CardHeader><CardTitle>Language & retention</CardTitle></CardHeader><CardBody className="grid gap-3 sm:grid-cols-2">
         <Field label="Default translation language">{(id) => <Select id={id} value={f.defaultTranslationLanguage} onChange={(e) => setF({ ...f, defaultTranslationLanguage: e.target.value })}>{LANGS.map(([c, n]) => <option key={c} value={c}>{n}</option>)}</Select>}</Field>
         <Field label="Keep recordings for (days)" hint="Default retention applied to new uploads">{(id) => <Input id={id} type="number" min={1} max={3650} value={f.retentionDays} onChange={(e) => setF({ ...f, retentionDays: Number(e.target.value) })} />}</Field>
-        <Field label="Minimum call duration for AI (sec)" hint="Skip AI on calls shorter than this (0 = analyze all)">{(id) => <Input id={id} type="number" min={0} max={600} value={f.minAiDurationSec ?? 30} onChange={(e) => setF({ ...f, minAiDurationSec: Number(e.target.value) })} />}</Field>
+        <Field label="Minimum call duration for AI (sec)" hint="Skip AI on calls shorter than this (0 = analyze all)">{(id) => <Input id={id} type="number" min={0} max={600} value={f.minAiDurationSec ?? 10} onChange={(e) => setF({ ...f, minAiDurationSec: Number(e.target.value) })} />}</Field>
         <label className="flex items-center gap-2 text-xs sm:col-span-2"><input type="checkbox" checked={f.notifyOnFailure} onChange={(e) => setF({ ...f, notifyOnFailure: e.target.checked })} />Notify administrators in the bell alerts &amp; browser notifications when processing fails after all retries</label></CardBody></Card>
       <AiHealthCard initialAi={{ ...f.ai, storage: f.storage }} />
       <p className="text-xs text-muted-foreground">Limits: max upload {f.limits.maxUploadMb} MB · max duration {f.limits.maxDurationMin} min. API keys and storage credentials are server environment variables and are never editable from the browser.</p>

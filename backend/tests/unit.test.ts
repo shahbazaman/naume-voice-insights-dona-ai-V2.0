@@ -37,7 +37,7 @@ describe('environment validation', () => {
     expect(prodMongo.QUEUE_DRIVER).toBe('mongo');
     expect(prodMongo.WORKER_CONCURRENCY).toBe(1);
     expect(prodMongo.GEMINI_THINKING_BUDGET).toBe(0);
-    expect(prodMongo.MIN_AI_DURATION_SEC).toBe(30);
+    expect(prodMongo.MIN_AI_DURATION_SEC).toBe(10);
     expect(prodMongo.AUDIO_RETENTION_DAYS).toBe(30);
     expect(prodMongo.SERVE_FRONTEND).toBe(true);
 

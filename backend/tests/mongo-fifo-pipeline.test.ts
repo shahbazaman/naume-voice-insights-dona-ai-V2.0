@@ -324,7 +324,7 @@ describe('MongoDB FIFO queue, worker recovery, and 6 cost optimizations', () => 
       name: 'Test Org',
       settings: {
         queue: { maxPerMin: 6, intervalSec: 10, maxRetries: 2, autoRetryMax: 5, autoRetryIntervalSec: 300 },
-        minAiDurationSec: 30,
+        minAiDurationSec: 10,
         retentionDays: 30,
         notifyOnFailure: true,
       },
@@ -538,7 +538,7 @@ describe('MongoDB FIFO queue, worker recovery, and 6 cost optimizations', () => 
       },
     });
 
-    // 1) Short 5s call (< 30s) -> 0 AI calls
+    // 1) Short 5s call (< 10s) -> 0 AI calls
     const shortWav = makeWav(5);
     const shortKey = await saveAudioToStorage(shortWav);
     const shortRec = await Recording.create({
@@ -557,8 +557,8 @@ describe('MongoDB FIFO queue, worker recovery, and 6 cost optimizations', () => 
     expect((recStore.rows[0].processing as { lastStage: string }).lastStage).toBe('skipped_short');
     expect(trStore.rows).toHaveLength(0);
 
-    // 2) Normal 35s call -> reprocess() keeps Transcript (1 AI call), reprocess(full=true) deletes Transcript (2 AI calls)
-    const longWav = makeWav(35);
+    // 2) Normal 15s call (>= 10s) -> reprocess() keeps Transcript (1 AI call), reprocess(full=true) deletes Transcript (2 AI calls)
+    const longWav = makeWav(15);
     const longKey = await saveAudioToStorage(longWav);
     const longRec = await Recording.create({
       organizationId: orgId,
