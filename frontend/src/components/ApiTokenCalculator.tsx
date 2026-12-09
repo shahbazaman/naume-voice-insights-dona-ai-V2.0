@@ -19,21 +19,23 @@ export interface AiUsageData {
 }
 
 const MODELS: { id: string; label: string; inPerM: number; outPerM: number }[] = [
-  { id: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash (Default)', inPerM: 0.30, outPerM: 2.50 },
-  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite', inPerM: 0.10, outPerM: 0.40 },
-  { id: 'custom', label: 'Custom rates', inPerM: 0.30, outPerM: 2.50 },
+  { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite (Audio $0.30 / Out $0.40)', inPerM: 0.30, outPerM: 0.40 },
+  { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite ($0.25 / $1.50)', inPerM: 0.25, outPerM: 1.50 },
+  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite ($0.30 / $2.50)', inPerM: 0.30, outPerM: 2.50 },
+  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Audio $1.00 / Out $2.50)', inPerM: 1.00, outPerM: 2.50 },
+  { id: 'custom', label: 'Custom rates', inPerM: 0.30, outPerM: 0.40 },
 ];
 
 const CURRENCIES: Record<string, { symbol: string; label: string; rateFromUsd: number }> = {
-  INR: { symbol: '₹', label: 'INR (₹)', rateFromUsd: 85 },
+  INR: { symbol: '₹', label: 'INR (₹)', rateFromUsd: 92.75 },
   USD: { symbol: '$', label: 'USD ($)', rateFromUsd: 1 },
   EUR: { symbol: '€', label: 'EUR (€)', rateFromUsd: 0.92 },
   GBP: { symbol: '£', label: 'GBP (£)', rateFromUsd: 0.79 },
   AED: { symbol: 'AED ', label: 'AED', rateFromUsd: 3.67 },
 };
 
-const BASELINE_IN_PER_MIN = 2900;
-const BASELINE_OUT_PER_MIN = 700;
+const BASELINE_IN_PER_MIN = 2000;
+const BASELINE_OUT_PER_MIN = 290;
 
 const fmtNum = (n: number) => Math.round(n).toLocaleString();
 const fmtMoney = (amt: number, symbol: string) =>

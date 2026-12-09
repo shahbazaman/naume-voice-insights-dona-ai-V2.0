@@ -26,16 +26,11 @@ export function toJsonSchema(schema: z.ZodType): unknown {
   return stripConstraints(z.toJSONSchema(schema));
 }
 
-/** Selects Gemini 3+ `thinkingLevel` vs Gemini 2.x `thinkingBudget` based on model name and task. */
-export function buildThinkingConfig(model: string, budget: number, task?: AiTask): ThinkingConfig | undefined {
+/** Selects Gemini 3+ `thinkingLevel` vs Gemini 2.x `thinkingBudget`; budget=0 forces minimum/zero thinking on all tasks. */
+export function buildThinkingConfig(model: string, budget: number, _task?: AiTask): ThinkingConfig | undefined {
   if (/gemini-[3-9]/i.test(model)) {
-    if (task === 'transcribe') {
-      // Audio transcription needs HIGH thinking effort on Gemini 3+ so words and short turns are not skipped.
-      return budget === 0 ? { thinkingLevel: ThinkingLevel.HIGH } : undefined;
-    }
     return budget === 0 ? { thinkingLevel: ThinkingLevel.MINIMAL } : undefined;
   }
-  if (task === 'transcribe' && budget === 0) return undefined;
   return { thinkingBudget: budget };
 }
 
@@ -45,13 +40,17 @@ export class GeminiProvider implements AiProvider {
   private ai = new GoogleGenAI({ apiKey: env().GEMINI_API_KEY!, httpOptions: { timeout: 180_000 } });
   private model = env().GEMINI_MODEL;
   private transcribeModel = env().GEMINI_TRANSCRIBE_MODEL || env().GEMINI_MODEL;
+  private analysisModel = env().GEMINI_ANALYSIS_MODEL || env().GEMINI_MODEL;
   private thinkingUnsupported = new Set<string>();
+
+  private modelFor(task: AiTask): string {
+    return task === 'transcribe' ? this.transcribeModel : this.analysisModel;
+  }
 
   async verifyModel() {
     try {
-      await this.ai.models.get({ model: this.model });
-      if (this.transcribeModel !== this.model) {
-        await this.ai.models.get({ model: this.transcribeModel });
+      for (const m of new Set([this.model, this.transcribeModel, this.analysisModel])) {
+        await this.ai.models.get({ model: m });
       }
     } catch (e) {
       throw classifyError(e);
@@ -99,17 +98,6 @@ export class GeminiProvider implements AiProvider {
       } catch (err) {
         const e = err as { status?: number };
         if (thinking && e?.status === 400) {
-          if (thinking.thinkingLevel === ThinkingLevel.HIGH) {
-            try {
-              return await this.ai.models.generateContent({
-                model: targetModel,
-                contents,
-                config: { ...baseConfig, thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM } },
-              });
-            } catch (err2) {
-              if ((err2 as { status?: number })?.status !== 400) throw err2;
-            }
-          }
           this.thinkingUnsupported.add(targetModel);
           return await this.ai.models.generateContent({ model: targetModel, contents, config: baseConfig });
         }
@@ -131,7 +119,7 @@ export class GeminiProvider implements AiProvider {
     try {
       const prep = await this.prepareParts(args.prompt, args.audio);
       fileName = prep.fileName;
-      const targetModel = args.task === 'transcribe' ? this.transcribeModel : this.model;
+      const targetModel = this.modelFor(args.task);
       const run = async (extra = ''): Promise<GenerateResult<string>> => {
         const resp = await this.invokeWithThinkingFallback(
           targetModel,
@@ -160,7 +148,7 @@ export class GeminiProvider implements AiProvider {
       const prep = await this.prepareParts(args.prompt, args.audio);
       fileName = prep.fileName;
       const jsonSchema = toJsonSchema(args.schema);
-      const targetModel = args.task === 'transcribe' ? this.transcribeModel : this.model;
+      const targetModel = this.modelFor(args.task);
       const call = async (extra = ''): Promise<GenerateResult<T>> => {
         const resp = await this.invokeWithThinkingFallback(
           targetModel,

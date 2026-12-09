@@ -4,7 +4,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parseEnv } from '../src/config/env.js';
 import { ALLOWED_EXT, isAllowedClientMime, sniffAudio, safeDisplayName, extOf } from '../src/utils/audio.js';
-import { SPEECH_ENHANCE_FILTER, enhanceAudioForTranscription } from '../src/utils/audioEnhance.js';
+import { SPEECH_ENHANCE_FILTER, SPEECH_ENHANCE_TRIM_FILTER, enhanceAudioForTranscription } from '../src/utils/audioEnhance.js';
 import { sanitizeDeep } from '../src/utils/sanitize.js';
 import { signLocal, verifyLocal } from '../src/services/storage/signing.js';
 import { GridFsStorage } from '../src/services/storage/gridfs.js';
@@ -344,8 +344,19 @@ describe('free local ffmpeg audio noise reduction', () => {
         },
       });
       expect(ok).toEqual({ path: path.join(dir, 'enhanced.flac'), mimeType: 'audio/flac', enhanced: true });
-      expect(seenArgs).toContain(SPEECH_ENHANCE_FILTER);
+      expect(seenArgs).toContain(SPEECH_ENHANCE_TRIM_FILTER);
       expect(seenArgs).toContain('flac');
+
+      const noTrim = await enhanceAudioForTranscription(src, 'audio/mpeg', dir, {
+        enabled: true,
+        trimSilence: false,
+        runner: async (args) => {
+          seenArgs = args;
+          await writeFile(args[args.length - 1], Buffer.alloc(1024));
+        },
+      });
+      expect(noTrim.enhanced).toBe(true);
+      expect(seenArgs).toContain(SPEECH_ENHANCE_FILTER);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

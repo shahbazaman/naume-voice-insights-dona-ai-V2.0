@@ -634,7 +634,7 @@ describe('MongoDB FIFO queue, worker recovery, and 6 cost optimizations', () => 
     });
   });
 
-  it('GeminiProvider sends thinkingLevel=MINIMAL for Gemini 3.5+ text, MEDIUM for transcribe, omits unsupported audioTimestamp, and falls back cleanly on 400', async () => {
+  it('GeminiProvider enforces MINIMAL/zero thinking on ALL tasks when budget=0, routes GEMINI_ANALYSIS_MODEL, verifies unique models, and falls back cleanly on 400', async () => {
     const gp = new GeminiProvider();
     const calls: unknown[] = [];
     const fakeClient = {
@@ -660,19 +660,19 @@ describe('MongoDB FIFO queue, worker recovery, and 6 cost optimizations', () => 
 
     const { buildThinkingConfig } = await import('../src/services/ai/geminiClient.js');
     expect(buildThinkingConfig('gemini-3.5-flash-lite', 0)).toEqual({ thinkingLevel: 'MINIMAL' });
-    expect(buildThinkingConfig('gemini-3.5-flash-lite', 0, 'transcribe')).toEqual({ thinkingLevel: 'HIGH' });
+    expect(buildThinkingConfig('gemini-3.5-flash-lite', 0, 'transcribe')).toEqual({ thinkingLevel: 'MINIMAL' });
     expect(buildThinkingConfig('gemini-2.5-flash-lite', 0)).toEqual({ thinkingBudget: 0 });
-    expect(buildThinkingConfig('gemini-2.5-flash-lite', 0, 'transcribe')).toBeUndefined();
+    expect(buildThinkingConfig('gemini-2.5-flash-lite', 0, 'transcribe')).toEqual({ thinkingBudget: 0 });
 
-    // Verify transcribe generateText sends HIGH thinking, plain text mode, and falls back from HIGH -> MEDIUM cleanly on 400.
+    // Verify transcribe generateText sends MINIMAL thinking (never HIGH bloat), plain text mode, and falls back on 400.
     const gpTranscribe = new GeminiProvider();
     const tCalls: unknown[] = [];
     (gpTranscribe as unknown as { ai: unknown }).ai = {
       models: {
         generateContent: vi.fn(async (req: { config?: { thinkingConfig?: { thinkingLevel?: string }; audioTimestamp?: unknown; responseMimeType?: string; temperature?: number; maxOutputTokens?: number } }) => {
           tCalls.push({ thinkingConfig: req.config?.thinkingConfig, audioTimestamp: req.config?.audioTimestamp, responseMimeType: req.config?.responseMimeType, temperature: req.config?.temperature, maxOutputTokens: req.config?.maxOutputTokens });
-          if (req.config?.thinkingConfig?.thinkingLevel === 'HIGH') {
-            throw Object.assign(new Error('HIGH not supported'), { status: 400 });
+          if (req.config?.thinkingConfig !== undefined) {
+            throw Object.assign(new Error('thinking not supported'), { status: 400 });
           }
           return {
             text: 'LANG: ml\nSPEAKERS: S1=agent\nTRANSCRIPT:\nS1: ഹലോ നമസ്കാരം',
@@ -683,9 +683,29 @@ describe('MongoDB FIFO queue, worker recovery, and 6 cost optimizations', () => 
     };
     const tOut = await gpTranscribe.generateText({ task: 'transcribe', system: 's', prompt: 'p' });
     expect(tCalls).toEqual([
-      { thinkingConfig: { thinkingLevel: 'HIGH' }, audioTimestamp: undefined, responseMimeType: 'text/plain', temperature: 0, maxOutputTokens: 65536 },
-      { thinkingConfig: { thinkingLevel: 'MEDIUM' }, audioTimestamp: undefined, responseMimeType: 'text/plain', temperature: 0, maxOutputTokens: 65536 },
+      { thinkingConfig: { thinkingLevel: 'MINIMAL' }, audioTimestamp: undefined, responseMimeType: 'text/plain', temperature: 0, maxOutputTokens: 65536 },
+      { thinkingConfig: undefined, audioTimestamp: undefined, responseMimeType: 'text/plain', temperature: 0, maxOutputTokens: 65536 },
     ]);
     expect(tOut.data).toContain('ഹലോ നമസ്കാരം');
+
+    // Verify GEMINI_TRANSCRIBE_MODEL / GEMINI_ANALYSIS_MODEL routing and deduplicated verifyModel().
+    const verifiedModels: string[] = [];
+    const routedModels: string[] = [];
+    const gpSplit = new GeminiProvider();
+    (gpSplit as unknown as { transcribeModel: string; analysisModel: string; ai: unknown }).transcribeModel = 'gemini-2.5-flash';
+    (gpSplit as unknown as { transcribeModel: string; analysisModel: string; ai: unknown }).analysisModel = 'gemini-2.5-flash-lite';
+    (gpSplit as unknown as { ai: unknown }).ai = {
+      models: {
+        get: vi.fn(async ({ model }: { model: string }) => { verifiedModels.push(model); return { name: model }; }),
+        generateContent: vi.fn(async (req: { model: string }) => {
+          routedModels.push(req.model);
+          return { text: JSON.stringify({ segments: [{ index: 0, text: 'ok' }] }), usageMetadata: { promptTokenCount: 5, candidatesTokenCount: 5 } };
+        }),
+      },
+    };
+    await gpSplit.verifyModel();
+    expect(verifiedModels).toEqual([expect.any(String), 'gemini-2.5-flash', 'gemini-2.5-flash-lite']);
+    await gpSplit.generateJson({ task: 'analyze', system: 's', prompt: 'p', schema: TranslationSchema });
+    expect(routedModels).toEqual(['gemini-2.5-flash-lite']);
   });
 });

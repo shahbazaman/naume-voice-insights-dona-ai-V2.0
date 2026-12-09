@@ -50,14 +50,14 @@ S2: <every spoken word in turn 2>`,
   }),
   analyze: (transcript: string, enhancement?: string) => ({
     system: withEnhancement(
-      `Analyze this business phone call and return one JSON object with three sections:
-1. summary: structured notes (overview, key_points, customer_requirements, decisions, action_items, follow_up_suggestions, important_events, outcome, key_highlights, keywords). Leave arrays empty when nothing applies.
-2. insights: call_type (personal vs work), sentiment, customer_intent, topics, customer_concerns, urgency, resolution_status, recommended_actions, risk_indicators.
-3. performance: evaluate the AGENT across fixed dimensions (0-100). Each scored dimension MUST include short verbatim quotes from the transcript (copy exact words, with at_seconds if shown). If the call lacks enough evidence for a dimension, set insufficient_evidence=true and omit score; missing evidence is NOT poor performance. Give headline scores (professional, happiness, service) only when supported. AI-generated assessment, not objective fact.
+      `Analyze this business phone call and return one compact JSON object with three sections (no verbose prose or filler):
+1. summary: structured notes (overview <= 2 sentences; concise <= 10-word bullets in key_points, customer_requirements, decisions, action_items, follow_up_suggestions, important_events, outcome, key_highlights, keywords). Leave arrays empty when nothing applies.
+2. insights: call_type (personal vs work), sentiment, customer_intent (<= 10 words), topics, customer_concerns, urgency, resolution_status, recommended_actions (<= 10 words each), risk_indicators.
+3. performance: evaluate the AGENT across fixed dimensions (0-100). Each scored dimension MUST include 1 short verbatim quote from the transcript (<= 12 words, exact match, with at_seconds if shown) and a <= 12-word reason. If the call lacks enough evidence for a dimension, set insufficient_evidence=true and omit score; missing evidence is NOT poor performance. Give headline scores (professional, happiness, service) only when supported. AI-generated assessment, not objective fact.
 Base every field strictly on the transcript.${INJECTION_GUARD}`,
       enhancement,
     ),
-    prompt: `Analyze this call.\n${wrapTranscript(transcript)}`,
+    prompt: `Analyze this call concisely.\n${wrapTranscript(transcript)}`,
   }),
   summarize: (transcript: string, enhancement?: string) => ({
     system: withEnhancement(`You summarize business phone calls into structured notes. Use only information present in the transcript. Leave arrays empty when nothing applies.${INJECTION_GUARD}`, enhancement),

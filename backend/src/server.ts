@@ -2,7 +2,14 @@ import { createApp } from './app.js';
 import { connectDb, disconnectDb } from './config/db.js';
 import { env } from './config/env.js';
 import { aiProvider } from './services/ai/index.js';
-import { closeRedisQueue, processDueRetries } from './queue/queue.js';
+import {
+  claimNextMongoJob,
+  cleanupExpiredAudio,
+  closeRedisQueue,
+  executeClaimedMongoJob,
+  processDueRetries,
+  recoverStaleJobs,
+} from './queue/queue.js';
 import { logger } from './utils/logger.js';
 
 const app = createApp();
@@ -31,8 +38,31 @@ async function main() {
   );
 
   let retryTimer: NodeJS.Timeout | undefined;
+  let cleanupTimer: NodeJS.Timeout | undefined;
+  let inlineDraining = false;
   if (e.ENABLE_INLINE_WORKER) {
-    retryTimer = setInterval(() => void processDueRetries(), 30_000);
+    if (e.QUEUE_DRIVER === 'mongo') {
+      void recoverStaleJobs().catch(() => undefined);
+      void cleanupExpiredAudio().catch(() => undefined);
+      cleanupTimer = setInterval(() => void cleanupExpiredAudio().catch(() => undefined), 3_600_000);
+      cleanupTimer.unref();
+    }
+    retryTimer = setInterval(() => {
+      void processDueRetries().catch(() => undefined);
+      if (e.QUEUE_DRIVER === 'mongo' && !inlineDraining) {
+        inlineDraining = true;
+        void (async () => {
+          try {
+            await recoverStaleJobs().catch(() => undefined);
+            for (let job = await claimNextMongoJob('web-inline'); job; job = await claimNextMongoJob('web-inline')) {
+              await executeClaimedMongoJob(job);
+            }
+          } finally {
+            inlineDraining = false;
+          }
+        })().catch(() => undefined);
+      }
+    }, 30_000);
     retryTimer.unref();
   }
 
@@ -42,6 +72,7 @@ async function main() {
     closing = true;
     logger.info('api shutting down');
     if (retryTimer) clearInterval(retryTimer);
+    if (cleanupTimer) clearInterval(cleanupTimer);
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await closeRedisQueue();
     await disconnectDb();
