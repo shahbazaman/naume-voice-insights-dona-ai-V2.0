@@ -1,10 +1,11 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { parseEnv } from '../src/config/env.js';
 import { ALLOWED_EXT, isAllowedClientMime, sniffAudio, safeDisplayName, extOf } from '../src/utils/audio.js';
 import { SPEECH_ENHANCE_FILTER, SPEECH_ENHANCE_TRIM_FILTER, enhanceAudioForTranscription } from '../src/utils/audioEnhance.js';
+import { resolveWhisperEndpoint, transcribeWithWhisper } from '../src/services/ai/whisperClient.js';
 import { sanitizeDeep } from '../src/utils/sanitize.js';
 import { signLocal, verifyLocal } from '../src/services/storage/signing.js';
 import { GridFsStorage } from '../src/services/storage/gridfs.js';
@@ -18,7 +19,7 @@ import { MockProvider } from '../src/services/ai/mockProvider.js';
 import { toJsonSchema } from '../src/services/ai/geminiClient.js';
 import { CombinedAnalysisSchema, PerformanceSchema, SummarySchema, TranscriptionSchema } from '../src/services/ai/schemas.js';
 import { prompts, wrapTranscript } from '../src/services/ai/promptTemplates.js';
-import { formatCompactTranscript, normalizeLanguageCode, parseVerbatimTranscript } from '../src/services/ai/transcriptionService.js';
+import { formatCompactTranscript, normalizeLanguageCode, parseVerbatimTranscript, transcribe } from '../src/services/ai/transcriptionService.js';
 import { periodRange } from '../src/services/dashboardService.js';
 import { uploadUrlBody, registerBody, recordingsQuery, settingsBody } from '../src/validators/schemas.js';
 import type { AuthCtx } from '../src/middleware/auth.js';
@@ -358,6 +359,80 @@ describe('free local ffmpeg audio noise reduction', () => {
       expect(noTrim.enhanced).toBe(true);
       expect(seenArgs).toContain(SPEECH_ENHANCE_FILTER);
     } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('hybrid Whisper STT client and cost guard', () => {
+  it('validates WHISPER_* env config and normalizes endpoint URL', () => {
+    const cfg = parseEnv({ ...base, WHISPER_URL: 'https://gpu.example.com' });
+    expect(cfg.WHISPER_MODEL).toBe('Systran/faster-whisper-large-v3');
+    expect(cfg.WHISPER_FALLBACK_TO_GEMINI).toBe(false);
+    expect(resolveWhisperEndpoint('https://gpu.example.com')).toBe('https://gpu.example.com/v1/audio/transcriptions');
+    expect(resolveWhisperEndpoint('https://gpu.example.com/v1/audio/transcriptions/')).toBe('https://gpu.example.com/v1/audio/transcriptions/');
+    expect(() => resolveWhisperEndpoint('ftp://bad')).toThrow(AiError);
+  });
+
+  it('uploads audio to Whisper verbose_json, preserves timestamps, and blocks silent Gemini fallback unless enabled', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'wsp-'));
+    try {
+      const file = path.join(dir, 'enhanced.flac');
+      await writeFile(file, Buffer.from('fLaCtestaudio'));
+
+      let seenUrl = '';
+      let seenAuth = '';
+      const raw = await transcribeWithWhisper(
+        { path: file, mimeType: 'audio/flac' },
+        {
+          url: 'https://gpu.example.com',
+          apiKey: 'secret-wsp',
+          model: 'deepdml/faster-whisper-large-v3-turbo-ct2',
+          fetchFn: async (url, init) => {
+            seenUrl = url;
+            seenAuth = ((init?.headers as Record<string, string>)?.Authorization) ?? '';
+            return {
+              ok: true,
+              status: 200,
+              text: async () => '',
+              json: async () => ({
+                language: 'ml',
+                segments: [{ start: 0, end: 3.4, text: 'ഹലോ നമസ്കാരം' }, { start: 3.5, end: 6.1, text: 'എന്തൊക്കെയുണ്ട്?' }],
+              }),
+            };
+          },
+        },
+      );
+      expect(seenUrl).toBe('https://gpu.example.com/v1/audio/transcriptions');
+      expect(seenAuth).toBe('Bearer secret-wsp');
+      expect(raw.model).toBe('whisper:deepdml/faster-whisper-large-v3-turbo-ct2');
+      expect(raw.segments).toEqual([
+        { start: 0, end: 3.4, text: 'ഹലോ നമസ്കാരം' },
+        { start: 3.5, end: 6.1, text: 'എന്തൊക്കെയുണ്ട്?' },
+      ]);
+
+      // Verify transcribe() uses Whisper with 0 Gemini tokens, blocks silent fallback when false, and falls back when true.
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+        new Response(JSON.stringify({ language: 'Malayalam', segments: [{ start: 0, end: 2, text: 'ഹലോ' }] }), {
+          status: 200, headers: { 'content-type': 'application/json' },
+        }),
+      );
+      const norm = await transcribe({ path: file, mimeType: 'audio/flac' }, { whisperUrl: 'https://gpu.example.com' });
+      expect(norm.language).toBe('ml');
+      expect(norm.timestampsAvailable).toBe(true);
+      expect(norm.usage).toEqual({ inputTokens: 0, outputTokens: 0 });
+      expect(norm.fullText).toBe('Speaker 1: ഹലോ');
+
+      fetchSpy.mockRejectedValue(Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }));
+      await expect(
+        transcribe({ path: file, mimeType: 'audio/flac' }, { whisperUrl: 'https://gpu.example.com', fallbackToGemini: false }),
+      ).rejects.toMatchObject({ transient: true });
+
+      const fellBack = await transcribe({ path: file, mimeType: 'audio/flac' }, { whisperUrl: 'https://gpu.example.com', fallbackToGemini: true });
+      expect(fellBack.mock).toBe(true);
+      expect(fellBack.segments.length).toBeGreaterThan(0);
+    } finally {
+      vi.restoreAllMocks();
       await rm(dir, { recursive: true, force: true });
     }
   });

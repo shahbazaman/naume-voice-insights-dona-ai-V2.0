@@ -1,7 +1,10 @@
 import { aiProvider } from './index.js';
+import { env } from '../../config/env.js';
+import { logger } from '../../utils/logger.js';
 import { AiError } from './provider.js';
 import { TranscriptionSchema, type TranscriptionResult } from './schemas.js';
 import { prompts } from './promptTemplates.js';
+import { transcribeWithWhisper } from './whisperClient.js';
 
 export interface NormalizedTranscript {
   language: string; fullText: string; timestampsAvailable: boolean;
@@ -136,7 +139,33 @@ export function parseVerbatimTranscript(raw: string) {
   };
 }
 
-export async function transcribe(audio: { path: string; mimeType: string }): Promise<NormalizedTranscript> {
+export async function transcribe(
+  audio: { path: string; mimeType: string },
+  opts: { whisperUrl?: string; fallbackToGemini?: boolean } = {},
+): Promise<NormalizedTranscript> {
+  const cfg = env();
+  const whisperUrl = opts.whisperUrl ?? cfg.WHISPER_URL;
+  if (whisperUrl?.trim()) {
+    try {
+      const w = await transcribeWithWhisper(audio, { url: whisperUrl });
+      const speakers = [{ id: 'S1', label: 'Speaker 1', role: 'unknown' }];
+      const segments = w.segments.map((s) => ({ speakerId: 'S1', text: s.text, ...(s.start !== undefined ? { start: s.start } : {}), ...(s.end !== undefined ? { end: s.end } : {}) }));
+      return {
+        language: normalizeLanguageCode(w.language),
+        segments,
+        speakers,
+        timestampsAvailable: segments.some((s) => s.start !== undefined),
+        fullText: segments.map((s) => `Speaker 1: ${s.text}`).join('\n'),
+        model: w.model,
+        mock: false,
+        usage: { inputTokens: 0, outputTokens: 0 },
+      };
+    } catch (err) {
+      const allowFallback = opts.fallbackToGemini ?? cfg.WHISPER_FALLBACK_TO_GEMINI;
+      if (!allowFallback) throw err;
+      logger.warn({ err: (err as Error).message }, 'Whisper transcription failed, falling back to Gemini');
+    }
+  }
   const provider = aiProvider();
   if (typeof provider.generateText === 'function') {
     const p = prompts.transcribeVerbatim();
