@@ -1,0 +1,109 @@
+services:
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  speaches:
+    image: ghcr.io/speaches-ai/speaches:latest-cpu
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      WHISPER__INFERENCE_DEVICE: cpu
+      WHISPER__COMPUTE_TYPE: int8
+      WHISPER__CPU_THREADS: ${WHISPER_CPU_THREADS:-8}
+      WHISPER__MODEL: ${WHISPER_MODEL:-deepdml/faster-whisper-large-v3-turbo-ct2}
+      API_KEY: ${WHISPER_API_KEY}
+    volumes:
+      - hf_hub_cache:/home/ubuntu/.cache/huggingface/hub
+
+  web:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      mongo:
+        condition: service_healthy
+    env_file:
+      - .env
+    command: ["npm", "start"]
+    environment:
+      NODE_ENV: production
+      PORT: 4000
+      SERVE_FRONTEND: "true"
+      ENABLE_INLINE_WORKER: "false"
+      TRUST_PROXY: 1
+      MONGODB_URI: mongodb://mongo:27017/voice_insights
+      QUEUE_DRIVER: mongo
+      DB_MAX_MB: ${DB_MAX_MB:-0}
+      WHISPER_URL: http://speaches:8000
+      WHISPER_MODEL: ${WHISPER_MODEL:-deepdml/faster-whisper-large-v3-turbo-ct2}
+      WHISPER_FALLBACK_TO_GEMINI: ${WHISPER_FALLBACK_TO_GEMINI:-false}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.1-flash-lite}
+      GEMINI_THINKING_BUDGET: 0
+      MIN_AI_DURATION_SEC: 10
+      AUDIO_DENOISE_ENABLED: "true"
+      AUDIO_TRIM_SILENCE: "true"
+
+  worker:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      mongo:
+        condition: service_healthy
+      speaches:
+        condition: service_started
+    env_file:
+      - .env
+    command: ["npm", "run", "start:worker"]
+    environment:
+      NODE_ENV: production
+      MONGODB_URI: mongodb://mongo:27017/voice_insights
+      QUEUE_DRIVER: mongo
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-1}
+      QUEUE_POLL_MS: 1500
+      STALE_LOCK_MS: 600000
+      ENABLE_INLINE_WORKER: "false"
+      DB_MAX_MB: ${DB_MAX_MB:-0}
+      WHISPER_URL: http://speaches:8000
+      WHISPER_MODEL: ${WHISPER_MODEL:-deepdml/faster-whisper-large-v3-turbo-ct2}
+      WHISPER_FALLBACK_TO_GEMINI: ${WHISPER_FALLBACK_TO_GEMINI:-false}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.1-flash-lite}
+      GEMINI_THINKING_BUDGET: 0
+      MIN_AI_DURATION_SEC: 10
+      AUDIO_DENOISE_ENABLED: "true"
+      AUDIO_TRIM_SILENCE: "true"
+      AUDIO_RETENTION_DAYS: ${AUDIO_RETENTION_DAYS:-30}
+      DELETE_AUDIO_ON_SUCCESS: ${DELETE_AUDIO_ON_SUCCESS:-false}
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - web
+    env_file:
+      - .env
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  mongo_data:
+  hf_hub_cache:
+  caddy_data:
+  caddy_config:
