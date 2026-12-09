@@ -40,6 +40,8 @@ const schema = z
     AUDIO_TRIM_SILENCE: z.enum(['true', 'false']).default('true').transform((v) => v === 'true'),
     AUDIO_RETENTION_DAYS: z.coerce.number().int().min(1).default(30),
     DELETE_AUDIO_ON_SUCCESS: bool,
+    DB_MAX_MB: z.coerce.number().int().min(0).default(420),
+    DB_RETENTION_DAYS: z.coerce.number().int().min(0).default(0),
     MAX_UPLOAD_MB: z.coerce.number().positive().default(500),
     MAX_DURATION_MIN: z.coerce.number().positive().default(240),
     SIGNED_URL_TTL_SEC: z.coerce.number().int().positive().default(600),

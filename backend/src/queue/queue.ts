@@ -1,7 +1,9 @@
+import mongoose from 'mongoose';
 import { Queue, Worker, type Job } from 'bullmq';
 import { Redis } from 'ioredis';
 import { env } from '../config/env.js';
-import { Organization, ProcessingJob, Recording, WorkerHeartbeat } from '../models/index.js';
+import { AIAnalysis, Organization, ProcessingJob, Recording, Summary, Transcript, Translation, WorkerHeartbeat } from '../models/index.js';
+import { storage } from '../services/storage/index.js';
 import { notifyProcessingExhausted } from '../services/notificationService.js';
 import { processRecording, pruneRecordingAudio } from '../services/pipeline.js';
 import { classifyError } from '../services/ai/retry.js';
@@ -236,6 +238,94 @@ export async function cleanupExpiredAudio(now = new Date()): Promise<number> {
     cleaned++;
   }
   return cleaned;
+}
+
+async function purgeRecordingBatch(recs: { _id: mongoose.Types.ObjectId | string; storageKey?: string | null }[]): Promise<number> {
+  if (!recs.length) return 0;
+  for (const r of recs) {
+    if (r.storageKey) await storage().delete(r.storageKey).catch(() => undefined);
+  }
+  const ids = recs.map((r) => r._id);
+  await Promise.all([
+    Transcript.deleteMany({ recordingId: { $in: ids } }),
+    Translation.deleteMany({ recordingId: { $in: ids } }),
+    Summary.deleteMany({ recordingId: { $in: ids } }),
+    AIAnalysis.deleteMany({ recordingId: { $in: ids } }),
+    ProcessingJob.deleteMany({ recordingId: { $in: ids } }),
+  ]);
+  await Recording.deleteMany({ _id: { $in: ids } });
+  return recs.length;
+}
+
+async function defaultDbUsedMb(): Promise<number | null> {
+  const db = mongoose.connection.db;
+  if (!db) return null;
+  const stats = await db.stats();
+  return (Number(stats.dataSize ?? 0) + Number(stats.indexSize ?? 0)) / (1024 * 1024);
+}
+
+/**
+ * Protects 512 MB free-tier databases from write-lockouts by pruning completed job history (>7d),
+ * optional age-expired recordings (DB_RETENTION_DAYS), and oldest calls when dataSize+indexSize >= DB_MAX_MB.
+ */
+export async function cleanupOldDatabaseRecords(
+  opts: { now?: Date; getStatsMb?: () => Promise<number | null>; dbMaxMb?: number; dbRetentionDays?: number } = {},
+): Promise<{ jobsPruned: number; recordingsPruned: number; beforeMb: number | null; afterMb: number | null }> {
+  const now = opts.now ?? new Date();
+  const cfg = env();
+  const maxMb = opts.dbMaxMb ?? cfg.DB_MAX_MB;
+  const retentionDays = opts.dbRetentionDays ?? cfg.DB_RETENTION_DAYS;
+  let recordingsPruned = 0;
+
+  const jobCutoff = new Date(now.getTime() - 7 * 86_400_000);
+  const jobRes = await ProcessingJob.deleteMany({
+    status: 'completed',
+    $or: [{ completedAt: { $lte: jobCutoff } }, { completedAt: { $exists: false }, createdAt: { $lte: jobCutoff } }],
+  });
+  const jobsPruned = Number((jobRes as { deletedCount?: number })?.deletedCount ?? 0);
+
+  if (retentionDays > 0) {
+    const cutoff = new Date(now.getTime() - retentionDays * 86_400_000);
+    for (let batch = 0; batch < 10; batch++) {
+      const oldRecs = await Recording.find({
+        status: { $in: ['completed', 'failed'] },
+        createdAt: { $lte: cutoff },
+      })
+        .sort({ createdAt: 1, _id: 1 })
+        .limit(200)
+        .select('_id storageKey')
+        .lean();
+      if (!oldRecs.length) break;
+      recordingsPruned += await purgeRecordingBatch(oldRecs);
+    }
+  }
+
+  const readUsedMb = opts.getStatsMb ?? defaultDbUsedMb;
+  const beforeMb = await readUsedMb().catch(() => null);
+  let afterMb = beforeMb;
+
+  if (maxMb > 0 && beforeMb !== null && beforeMb >= maxMb) {
+    const targetMb = maxMb * 0.85;
+    let currentMb = beforeMb;
+    for (let batch = 0; batch < 20 && currentMb > targetMb; batch++) {
+      const oldest = await Recording.find({ status: { $in: ['completed', 'failed'] } })
+        .sort({ createdAt: 1, _id: 1 })
+        .limit(100)
+        .select('_id storageKey')
+        .lean();
+      if (!oldest.length) break;
+      recordingsPruned += await purgeRecordingBatch(oldest);
+      const nextMb = await readUsedMb().catch(() => null);
+      if (nextMb === null) break;
+      currentMb = nextMb;
+    }
+    afterMb = currentMb;
+    if (recordingsPruned > 0) {
+      logger.warn({ beforeMb: Math.round(beforeMb), afterMb: Math.round(afterMb ?? beforeMb), recordingsPruned, jobsPruned }, 'auto-pruned oldest DB records to stay under DB_MAX_MB');
+    }
+  }
+
+  return { jobsPruned, recordingsPruned, beforeMb, afterMb };
 }
 
 /** Creates (at most one) active job per recording attempt and pushes it to the configured queue. */

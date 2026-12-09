@@ -19,6 +19,7 @@ import {
 import {
   claimNextMongoJob,
   cleanupExpiredAudio,
+  cleanupOldDatabaseRecords,
   enqueueRecording,
   executeClaimedMongoJob,
   processDueRetries,
@@ -707,5 +708,55 @@ describe('MongoDB FIFO queue, worker recovery, and 6 cost optimizations', () => 
     expect(verifiedModels).toEqual([expect.any(String), 'gemini-2.5-flash', 'gemini-2.5-flash-lite']);
     await gpSplit.generateJson({ task: 'analyze', system: 's', prompt: 'p', schema: TranslationSchema });
     expect(routedModels).toEqual(['gemini-2.5-flash-lite']);
+  });
+
+  it('auto-prunes oldest DB records by DB_RETENTION_DAYS and DB_MAX_MB (dataSize+indexSize) while preserving newest calls', async () => {
+    const { parseEnv } = await import('../src/config/env.js');
+    const parsed = parseEnv({ MONGODB_URI: 'mongodb://x', JWT_SECRET: 'a'.repeat(32), ANDROID_SYNC_SECRET: 'b'.repeat(16) });
+    expect(parsed.DB_MAX_MB).toBe(420);
+    expect(parsed.DB_RETENTION_DAYS).toBe(0);
+
+    // 1. Test DB_RETENTION_DAYS age pruning + completed ProcessingJob (>7d) cleanup.
+    const tOld = new Date('2026-10-01T00:00:00Z');
+    const tNew = new Date('2026-12-08T00:00:00Z');
+    const rOld = await Recording.create({ organizationId: orgId, userId, source: 'upload', filename: 'old.wav', status: 'completed', createdAt: tOld });
+    const rNew = await Recording.create({ organizationId: orgId, userId, source: 'upload', filename: 'new.wav', status: 'completed', createdAt: tNew });
+    await Transcript.create({ recordingId: rOld._id, organizationId: orgId, originalLanguage: 'ml', fullText: 'old text' });
+    await Transcript.create({ recordingId: rNew._id, organizationId: orgId, originalLanguage: 'ml', fullText: 'new text' });
+    await Summary.create({ recordingId: rOld._id, organizationId: orgId, overview: 'old sum' });
+    await AIAnalysis.create({ recordingId: rOld._id, organizationId: orgId, sentiment: 'neutral', customerIntent: 'x', urgency: 'low', resolutionStatus: 'resolved' });
+    await ProcessingJob.create({ organizationId: orgId, recordingId: rOld._id, idempotencyKey: 'k-old', status: 'completed', completedAt: tOld });
+    await ProcessingJob.create({ organizationId: orgId, recordingId: rNew._id, idempotencyKey: 'k-new', status: 'completed', completedAt: tNew });
+
+    const ageRes = await cleanupOldDatabaseRecords({
+      now: new Date('2026-12-09T00:00:00Z'),
+      dbMaxMb: 0,
+      dbRetentionDays: 30,
+      getStatsMb: async () => 120,
+    });
+    expect(ageRes.jobsPruned).toBe(1);
+    expect(ageRes.recordingsPruned).toBe(1);
+    expect(recStore.rows.map((x) => x.filename)).toEqual(['new.wav']);
+    expect(trStore.rows.map((x) => x.fullText)).toEqual(['new text']);
+    expect(sumStore.rows).toHaveLength(0);
+    expect(anaStore.rows).toHaveLength(0);
+
+    // 2. Test DB_MAX_MB (512 MB cap guard) deletes oldest batch first until under 85% target.
+    for (let i = 0; i < 100; i++) {
+      await Recording.create({
+        organizationId: orgId, userId, source: 'upload', filename: `batch-${i}.wav`, status: 'completed',
+        createdAt: new Date(Date.UTC(2026, 11, 1, 0, i)),
+      });
+    }
+    const sizeRes = await cleanupOldDatabaseRecords({
+      now: new Date('2026-12-09T00:00:00Z'),
+      dbMaxMb: 420,
+      dbRetentionDays: 0,
+      getStatsMb: async () => (recStore.rows.length <= 1 ? 320 : 445),
+    });
+    expect(sizeRes.recordingsPruned).toBe(100);
+    expect(sizeRes.beforeMb).toBe(445);
+    expect(sizeRes.afterMb).toBe(320);
+    expect(recStore.rows.map((x) => x.filename)).toEqual(['new.wav']);
   });
 });

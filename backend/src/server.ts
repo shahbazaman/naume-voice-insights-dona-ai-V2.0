@@ -5,6 +5,7 @@ import { aiProvider } from './services/ai/index.js';
 import {
   claimNextMongoJob,
   cleanupExpiredAudio,
+  cleanupOldDatabaseRecords,
   closeRedisQueue,
   executeClaimedMongoJob,
   processDueRetries,
@@ -44,7 +45,11 @@ async function main() {
     if (e.QUEUE_DRIVER === 'mongo') {
       void recoverStaleJobs().catch(() => undefined);
       void cleanupExpiredAudio().catch(() => undefined);
-      cleanupTimer = setInterval(() => void cleanupExpiredAudio().catch(() => undefined), 3_600_000);
+      void cleanupOldDatabaseRecords().catch(() => undefined);
+      cleanupTimer = setInterval(() => {
+        void cleanupExpiredAudio().catch(() => undefined);
+        void cleanupOldDatabaseRecords().catch(() => undefined);
+      }, 3_600_000);
       cleanupTimer.unref();
     }
     retryTimer = setInterval(() => {

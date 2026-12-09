@@ -6,6 +6,7 @@ import { aiProvider } from '../services/ai/index.js';
 import {
   claimNextMongoJob,
   cleanupExpiredAudio,
+  cleanupOldDatabaseRecords,
   closeRedisQueue,
   executeClaimedMongoJob,
   processDueRetries,
@@ -65,12 +66,14 @@ async function main() {
       void cleanupExpiredAudio()
         .then((n) => { if (n > 0) logger.info({ cleaned: n }, 'expired audio cleanup completed'); })
         .catch((err) => logger.warn({ err: (err as Error).message }, 'expired audio cleanup error'));
+      void cleanupOldDatabaseRecords().catch((err) => logger.warn({ err: (err as Error).message }, 'DB cleanup error'));
     }
   }, 3_600_000);
   cleanupTimer.unref();
 
   // Initial sweeps on startup
   void cleanupExpiredAudio().catch(() => undefined);
+  void cleanupOldDatabaseRecords().catch(() => undefined);
   void processDueRetries().catch(() => undefined);
 
   if (e.QUEUE_DRIVER === 'redis') {
