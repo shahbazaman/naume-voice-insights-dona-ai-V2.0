@@ -7,7 +7,7 @@ export interface UploadTarget {
 export interface StorageProvider {
   readonly name: string;
   createUploadTarget(key: string, mimeType: string, size: number): Promise<UploadTarget>;
-  createDownloadUrl(key: string, filename: string): Promise<string>;
+  createDownloadUrl(key: string, filename: string, mimeType?: string): Promise<string>;
   head(key: string): Promise<{ size: number } | null>;
   readHead(key: string, bytes: number): Promise<Buffer>;
   downloadToFile(key: string, destPath: string): Promise<void>;

@@ -145,7 +145,7 @@ export async function audioUrl(id: string, a: AuthCtx) {
     };
   }
   if (!rec.storageKey) throw notFound('This call has no audio');
-  return { url: await storage().createDownloadUrl(rec.storageKey, rec.filename), expiresInSec: env().SIGNED_URL_TTL_SEC };
+  return { url: await storage().createDownloadUrl(rec.storageKey, rec.filename, rec.mimeType ?? undefined), expiresInSec: env().SIGNED_URL_TTL_SEC };
 }
 
 export async function translateOnDemand(id: string, a: AuthCtx, target: string, regenerate = false) {

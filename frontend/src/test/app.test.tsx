@@ -179,6 +179,31 @@ describe('navigation and role-based UI', () => {
     expect(await screen.findByText(/Audio file was removed per retention policy; transcript and AI summary remain available\./)).toBeInTheDocument();
     expect(screen.getByText(/Short call: AI transcription and analysis were skipped/)).toBeInTheDocument();
   });
+  it('uses native streaming audio player on mobile viewports so recordings play without WaveSurfer WebAudio failure', async () => {
+    const prevW = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 375 });
+    try {
+      handler = (u, init) => {
+        if (u.includes('/recordings/r1/audio-url')) return ok({ url: 'https://b2.example/signed-call.wav', expiresInSec: 600 });
+        if (u.includes('/recordings/r1')) {
+          return ok({
+            recording: { _id: 'r1', agentName: 'Sam', direction: 'in', duration: 60, callDate: '2026-12-01T10:00:00Z', status: 'completed', source: 'upload', filename: 'call.wav' },
+            transcript: null, translations: [], summary: null, analysis: null,
+          });
+        }
+        return loggedIn(u, init);
+      };
+      mount('/calls/r1');
+      expect(await screen.findByText(/Streaming directly via browser audio player\./)).toBeInTheDocument();
+      const audio = document.querySelector('audio');
+      expect(audio).toBeTruthy();
+      expect(audio?.getAttribute('src')).toBe('https://b2.example/signed-call.wav');
+      expect(audio?.hasAttribute('playsinline')).toBe(true);
+      expect(screen.getByLabelText('Playback speed')).toBeInTheDocument();
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: prevW });
+    }
+  });
   it('lists calls with scores and links to the detail page', async () => {
     handler = loggedIn; mount('/calls');
     const link = await screen.findByRole('link', { name: 'Sam' });

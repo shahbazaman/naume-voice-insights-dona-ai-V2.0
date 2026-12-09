@@ -25,9 +25,14 @@ export class S3Storage implements StorageProvider {
     const url = await getSignedUrl(this.client, cmd, { expiresIn: ttl, signableHeaders: new Set(['content-type', 'content-length']) });
     return { url, method: 'PUT' as const, headers: { 'Content-Type': mimeType }, expiresAt: new Date(Date.now() + ttl * 1000).toISOString() };
   }
-  async createDownloadUrl(key: string, filename: string) {
-    const safe = filename.replace(/["\\\r\n]/g, '_');
-    const cmd = new GetObjectCommand({ Bucket: this.bucket, Key: key, ResponseContentDisposition: `inline; filename="${safe}"` });
+  async createDownloadUrl(key: string, filename: string, mimeType?: string) {
+    const safe = filename.replace(/[^\w.-]/g, '_').slice(0, 120) || 'recording';
+    const cmd = new GetObjectCommand({
+      Bucket: this.bucket,
+      Key: key,
+      ResponseContentDisposition: `inline; filename="${safe}"`,
+      ...(mimeType ? { ResponseContentType: mimeType } : {}),
+    });
     return getSignedUrl(this.client, cmd, { expiresIn: env().SIGNED_URL_TTL_SEC });
   }
   async head(key: string) {

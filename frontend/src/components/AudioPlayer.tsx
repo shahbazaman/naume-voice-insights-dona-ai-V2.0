@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import WaveSurfer from 'wavesurfer.js';
-import { Pause, Play, Volume2 } from 'lucide-react';
+import { Pause, Play, RefreshCw, Volume2 } from 'lucide-react';
 import { api } from '@/lib/api';
 import { fmtDuration } from '@/lib/utils';
 import { Button } from './ui/button';
@@ -14,7 +14,12 @@ interface AudioUrlRes {
   message?: string;
 }
 
-/** Fetches a short-lived signed URL (ownership checked on the server) and renders a waveform player. */
+function preferNativeAudio(): boolean {
+  if (typeof window === 'undefined') return false;
+  return Boolean(window.matchMedia?.('(pointer: coarse)').matches || window.innerWidth < 768);
+}
+
+/** Fetches a short-lived signed URL (ownership checked on the server) and plays audio reliably on desktop and mobile. */
 export function AudioPlayer({
   recordingId,
   audioDeletedAt,
@@ -26,6 +31,7 @@ export function AudioPlayer({
 }) {
   const box = useRef<HTMLDivElement>(null);
   const ws = useRef<WaveSurfer | null>(null);
+  const nativeAudio = useRef<HTMLAudioElement>(null);
   const [state, setState] = useState<'loading' | 'ready' | 'fallback' | 'deleted' | 'error'>(
     audioDeletedAt ? 'deleted' : 'loading',
   );
@@ -36,6 +42,13 @@ export function AudioPlayer({
   const [dur, setDur] = useState(0);
   const [speed, setSpeed] = useState(1);
   const [vol, setVol] = useState(1);
+  const [reloadNonce, setReloadNonce] = useState(0);
+
+  const applyNativeSpeed = useCallback((rate: number) => {
+    setSpeed(rate);
+    if (nativeAudio.current) nativeAudio.current.playbackRate = rate;
+    ws.current?.setPlaybackRate(rate);
+  }, []);
 
   useEffect(() => {
     if (audioDeletedAt) {
@@ -44,6 +57,7 @@ export function AudioPlayer({
       return;
     }
     let dead = false;
+    let loadTimeout: ReturnType<typeof setTimeout> | undefined;
     setState('loading');
     setErr('');
     setAudioUrl('');
@@ -59,9 +73,25 @@ export function AudioPlayer({
           setState('deleted');
           return;
         }
-        if (!box.current) return;
         const url = res.url;
         setAudioUrl(url);
+
+        // Mobile browsers stream reliably via native <audio> without downloading full audio blobs into AudioContext RAM.
+        if (preferNativeAudio() || !box.current) {
+          setState('fallback');
+          return;
+        }
+
+        const switchToFallback = () => {
+          if (dead) return;
+          if (loadTimeout) clearTimeout(loadTimeout);
+          ws.current?.destroy();
+          ws.current = null;
+          setState('fallback');
+        };
+
+        loadTimeout = setTimeout(switchToFallback, 5000);
+
         const s = WaveSurfer.create({
           container: box.current,
           url,
@@ -75,6 +105,7 @@ export function AudioPlayer({
         });
         ws.current = s;
         s.on('ready', () => {
+          if (loadTimeout) clearTimeout(loadTimeout);
           if (!dead) {
             setDur(s.getDuration());
             setState('ready');
@@ -87,23 +118,7 @@ export function AudioPlayer({
         s.on('play', () => setPlaying(true));
         s.on('pause', () => setPlaying(false));
         s.on('finish', () => setPlaying(false));
-        s.on('error', async () => {
-          if (dead) return;
-          try {
-            const probe = await fetch(url, { headers: { Range: 'bytes=0-1' } });
-            if (!dead && probe.ok) {
-              probe.body?.cancel().catch(() => undefined);
-              setState('fallback');
-              return;
-            }
-          } catch {
-            /* fall through to error state */
-          }
-          if (!dead) {
-            setErr('Audio could not be loaded.');
-            setState('error');
-          }
-        });
+        s.on('error', switchToFallback);
       } catch (e) {
         if (!dead) {
           setErr((e as Error).message);
@@ -113,10 +128,11 @@ export function AudioPlayer({
     })();
     return () => {
       dead = true;
+      if (loadTimeout) clearTimeout(loadTimeout);
       ws.current?.destroy();
       ws.current = null;
     };
-  }, [recordingId, audioDeletedAt]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [recordingId, audioDeletedAt, reloadNonce]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (state === 'deleted') {
     return (
@@ -125,12 +141,57 @@ export function AudioPlayer({
       </p>
     );
   }
-  if (state === 'error') return <p className="text-xs text-muted-foreground">{err || 'No audio available for this call.'}</p>;
+  if (state === 'error') {
+    return (
+      <div className="flex flex-wrap items-center gap-2">
+        <p className="text-xs text-muted-foreground">{err || 'No audio available for this call.'}</p>
+        <Button type="button" size="sm" variant="outline" onClick={() => setReloadNonce((n) => n + 1)}>
+          <RefreshCw className="size-3.5" />
+          Reload audio
+        </Button>
+      </div>
+    );
+  }
   if (state === 'fallback' && audioUrl) {
     return (
-      <div className="space-y-1.5">
-        <audio controls src={audioUrl} className="w-full" onTimeUpdate={(e) => onTime?.((e.target as HTMLAudioElement).currentTime)} />
-        <p className="text-[11px] text-muted-foreground">Waveform preview unavailable for this format — playing with native browser audio.</p>
+      <div className="space-y-2">
+        <audio
+          ref={nativeAudio}
+          controls
+          playsInline
+          preload="metadata"
+          src={audioUrl}
+          className="w-full"
+          onLoadedMetadata={(e) => {
+            (e.target as HTMLAudioElement).playbackRate = speed;
+          }}
+          onTimeUpdate={(e) => onTime?.((e.target as HTMLAudioElement).currentTime)}
+          onError={() => {
+            setErr('Audio stream failed or signed link expired.');
+            setState('error');
+          }}
+        />
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+          <span>Streaming directly via browser audio player.</span>
+          <div className="flex items-center gap-2">
+            <Select
+              aria-label="Playback speed"
+              className="h-7 w-20 text-xs"
+              value={speed}
+              onChange={(e) => applyNativeSpeed(Number(e.target.value))}
+            >
+              {[0.75, 1, 1.25, 1.5, 2].map((v) => (
+                <option key={v} value={v}>
+                  {v}x
+                </option>
+              ))}
+            </Select>
+            <Button type="button" size="sm" variant="ghost" onClick={() => setReloadNonce((n) => n + 1)}>
+              <RefreshCw className="size-3.5" />
+              Refresh link
+            </Button>
+          </div>
+        </div>
       </div>
     );
   }
@@ -138,8 +199,13 @@ export function AudioPlayer({
     <div className="space-y-2">
       <div ref={box} aria-label="Audio waveform" />
       {state === 'loading' && <Spinner />}
-      <div className="flex items-center gap-3">
-        <Button size="icon" aria-label={playing ? 'Pause' : 'Play'} disabled={state !== 'ready'} onClick={() => ws.current?.playPause()}>
+      <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+        <Button
+          size="icon"
+          aria-label={playing ? 'Pause' : 'Play'}
+          disabled={state !== 'ready'}
+          onClick={() => void ws.current?.playPause()?.catch(() => setState('fallback'))}
+        >
           {playing ? <Pause className="size-4" /> : <Play className="size-4" />}
         </Button>
         <span className="font-mono text-xs text-muted-foreground">
@@ -149,11 +215,7 @@ export function AudioPlayer({
           aria-label="Playback speed"
           className="ml-auto h-8 w-20 text-xs"
           value={speed}
-          onChange={(e) => {
-            const v = Number(e.target.value);
-            setSpeed(v);
-            ws.current?.setPlaybackRate(v);
-          }}
+          onChange={(e) => applyNativeSpeed(Number(e.target.value))}
         >
           {[0.75, 1, 1.25, 1.5, 2].map((v) => (
             <option key={v} value={v}>
@@ -161,21 +223,23 @@ export function AudioPlayer({
             </option>
           ))}
         </Select>
-        <Volume2 className="size-4 text-muted-foreground" aria-hidden />
-        <input
-          aria-label="Volume"
-          type="range"
-          min={0}
-          max={1}
-          step={0.05}
-          value={vol}
-          className="w-20"
-          onChange={(e) => {
-            const v = Number(e.target.value);
-            setVol(v);
-            ws.current?.setVolume(v);
-          }}
-        />
+        <div className="hidden items-center gap-2 sm:flex">
+          <Volume2 className="size-4 text-muted-foreground" aria-hidden />
+          <input
+            aria-label="Volume"
+            type="range"
+            min={0}
+            max={1}
+            step={0.05}
+            value={vol}
+            className="w-20"
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              setVol(v);
+              ws.current?.setVolume(v);
+            }}
+          />
+        </div>
       </div>
     </div>
   );
