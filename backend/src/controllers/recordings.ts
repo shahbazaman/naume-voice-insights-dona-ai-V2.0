@@ -3,7 +3,7 @@ import { rm } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { Request, Response } from 'express';
-import { AIAnalysis, Device, DeviceLicence, Recording, Transcript } from '../models/index.js';
+import { AIAnalysis, Device, DeviceLicence, Recording, Transcript, activeDeviceFilter, unusedLicenceFilter } from '../models/index.js';
 import * as rs from '../services/recordingService.js';
 import { reprocess as reprocessJob } from '../queue/queue.js';
 import { GridFsStorage } from '../services/storage/gridfs.js';
@@ -136,8 +136,20 @@ export const localGet = asyncHandler(async (req, res) => {
 });
 
 // ---------- Android devices ----------
+async function assertDeviceSlotAvailable(orgId: string, includeUnusedLicences = false) {
+  const maxDevices = env().MAX_DEVICES;
+  if (maxDevices <= 0) return;
+  const activeDevices = await Device.countDocuments(activeDeviceFilter(orgId));
+  const unusedLicences = includeUnusedLicences
+    ? await DeviceLicence.countDocuments(unusedLicenceFilter(orgId))
+    : 0;
+  if (activeDevices + unusedLicences >= maxDevices) {
+    throw forbidden(`Device limit (${maxDevices}) reached. Disconnect an existing device or contact your administrator/provider to add more.`);
+  }
+}
 export const registerDevice = asyncHandler(async (req, res) => {
   const a = req.auth!; const b = req.body;
+  await assertDeviceSlotAvailable(a.orgId, false);
   let licenceId: import('mongoose').Types.ObjectId | undefined;
   if (b.licenceCode) {
     const lic = await DeviceLicence.findOne({ code: String(b.licenceCode).toUpperCase(), organizationId: a.orgId });
@@ -169,6 +181,7 @@ export const syncHistory = asyncHandler(async (req, res) =>
 export const deviceAuthCheck = asyncHandler(async (req, res) => ok(res, { deviceId: req.device!.id, orgId: req.device!.orgId, canDelete: hasPrivilege(req.auth!, 'delete_calls') }));
 
 export const createLicence = asyncHandler(async (req, res) => {
+  await assertDeviceSlotAvailable(req.auth!.orgId, true);
   const lic = await DeviceLicence.create({ organizationId: req.auth!.orgId, code: licenceCode('DEV') }); ok(res, lic, 201);
 });
 export const listLicences = asyncHandler(async (req, res) => ok(res, await DeviceLicence.find({ organizationId: req.auth!.orgId }).sort({ createdAt: -1 }).lean()));

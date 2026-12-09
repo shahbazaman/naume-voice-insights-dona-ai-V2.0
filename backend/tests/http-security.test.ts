@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../src/app.js';
+import * as envMod from '../src/config/env.js';
 import { signAccess } from '../src/middleware/auth.js';
-import { Organization, ProcessingJob, Recording, User, WorkerHeartbeat } from '../src/models/index.js';
+import { Device, DeviceLicence, Organization, ProcessingJob, Recording, User, WorkerHeartbeat } from '../src/models/index.js';
 
 const app = createApp();
 const ORG_A = 'a'.repeat(24), ORG_B = 'b'.repeat(24), USER_A = '1'.repeat(24), USER_B = '2'.repeat(24);
@@ -73,9 +74,14 @@ describe('authorization and organization isolation (IDOR)', () => {
     vi.spyOn(Recording, 'findOne').mockResolvedValue(null as never);
     expect((await request(app).get('/api/recordings/' + 'c'.repeat(24) + '/audio-url').set('Authorization', bearer(USER_A, ORG_A))).status).toBe(404);
   });
-  it('members cannot use admin endpoints (users, settings, queue, billing)', async () => {
+  it('members cannot use admin endpoints (users, settings, organization, licences, queue, billing)', async () => {
     mockUser(userDoc());
-    for (const [m, u] of [['get', '/api/users'], ['get', '/api/admin/dashboard'], ['get', '/api/admin/ai-usage'], ['post', '/api/admin/ai-health'], ['post', `/api/users/${USER_B}/temporary-password`], ['get', '/api/privileges'], ['get', '/api/billing'], ['get', '/api/queue'], ['put', '/api/settings'], ['post', '/api/templates']] as const) {
+    for (const [m, u] of [
+      ['get', '/api/users'], ['post', '/api/users'], ['get', '/api/admin/dashboard'], ['get', '/api/admin/ai-usage'],
+      ['post', '/api/admin/ai-health'], ['post', `/api/users/${USER_B}/temporary-password`], ['get', '/api/privileges'],
+      ['get', '/api/billing'], ['get', '/api/queue'], ['get', '/api/settings'], ['put', '/api/settings'],
+      ['get', '/api/organization'], ['get', '/api/licences'], ['post', '/api/licences'], ['post', '/api/templates'],
+    ] as const) {
       const res = await (request(app) as never as Record<string, (u: string) => request.Test>)[m](u).set('Authorization', bearer(USER_A, ORG_A)).send({});
       expect(res.status, `${m} ${u}`).toBe(403);
     }
@@ -206,5 +212,43 @@ describe('Express static SPA & PWA serving', () => {
     const manifest = await request(app).get('/manifest.webmanifest');
     expect(manifest.status).toBe(200);
     expect(manifest.headers['cache-control']).toBe('no-cache');
+  });
+});
+
+describe('seat and device limits (MAX_USERS / MAX_DEVICES)', () => {
+  it('blocks creating users, re-enabling disabled users, or issuing temp passwords once MAX_USERS is reached', async () => {
+    const base = envMod.env();
+    vi.spyOn(envMod, 'env').mockReturnValue({ ...base, MAX_USERS: 45 });
+    mockUser(userDoc({ role: 'admin' }));
+    vi.spyOn(User, 'countDocuments').mockResolvedValue(45 as never);
+
+    const createRes = await request(app).post('/api/users').set('Authorization', bearer(USER_A, ORG_A)).send({
+      email: 'u46@acme.test', role: 'member', mode: 'invite',
+    });
+    expect(createRes.status).toBe(403);
+    expect(createRes.body.error.message).toMatch(/45/);
+
+    vi.spyOn(User, 'findOne').mockResolvedValue({ _id: USER_B, organizationId: ORG_A, role: 'member', status: 'disabled' } as never);
+    const enableRes = await request(app).patch(`/api/users/${USER_B}`).set('Authorization', bearer(USER_A, ORG_A)).send({ status: 'active' });
+    expect(enableRes.status).toBe(403);
+
+    const tempPwRes = await request(app).post(`/api/users/${USER_B}/temporary-password`).set('Authorization', bearer(USER_A, ORG_A)).send({ password: 'ValidTempPassword123!' });
+    expect(tempPwRes.status).toBe(403);
+  });
+
+  it('blocks device registration and licence generation once MAX_DEVICES is reached', async () => {
+    const base = envMod.env();
+    vi.spyOn(envMod, 'env').mockReturnValue({ ...base, MAX_DEVICES: 45 });
+    mockUser(userDoc({ role: 'admin' }));
+    vi.spyOn(Device, 'countDocuments').mockResolvedValue(45 as never);
+    vi.spyOn(DeviceLicence, 'countDocuments').mockResolvedValue(0 as never);
+
+    const devRes = await request(app).post('/api/devices/register').set('Authorization', bearer(USER_A, ORG_A)).send({ deviceName: 'Phone 46' });
+    expect(devRes.status).toBe(403);
+    expect(devRes.body.error.message).toMatch(/45/);
+
+    const licRes = await request(app).post('/api/licences').set('Authorization', bearer(USER_A, ORG_A)).send({});
+    expect(licRes.status).toBe(403);
+    expect(licRes.body.error.message).toMatch(/45/);
   });
 });

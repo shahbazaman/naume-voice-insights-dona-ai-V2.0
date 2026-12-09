@@ -25,6 +25,7 @@ interface DashboardUser {
 interface AdminDashboardData {
   summary: {
     totalUsers: number; activeUsers: number; invitedUsers: number; disabledUsers: number;
+    usedSeats?: number; maxUsers?: number | null; activeDevices?: number; maxDevices?: number | null;
     lockedUsers: number; adminCount: number; mustChangePasswordCount: number;
     totalRecordings: number; totalDurationSeconds: number;
   };
@@ -110,6 +111,9 @@ export default function AdminDashboardPage() {
 
   if (isLoading || !data) return <PageLoader />;
   const s = data.summary;
+  const maxUsers = s.maxUsers ?? null;
+  const usedSeats = s.usedSeats ?? s.activeUsers + s.invitedUsers;
+  const seatFull = maxUsers != null && usedSeats >= maxUsers;
   const copy = (text: string, label = 'Copied') => { void navigator.clipboard.writeText(text); toast.success(label); };
 
   return (
@@ -121,13 +125,13 @@ export default function AdminDashboardPage() {
           <h2 className="text-lg font-semibold">Admin User Control</h2>
           <p className="text-xs text-muted-foreground">Private workspace user directory. Only admins can add users and issue temporary passwords.</p>
         </div>
-        <Button onClick={() => { setForm(EMPTY_FORM()); setShowPw(true); setAddOpen(true); }}>
-          <Plus className="size-4" />Add User &amp; Temp Password
+        <Button disabled={seatFull} onClick={() => { setForm(EMPTY_FORM()); setShowPw(true); setAddOpen(true); }}>
+          <Plus className="size-4" />{seatFull ? `Seat Limit Reached (${usedSeats}/${maxUsers})` : 'Add User & Temp Password'}
         </Button>
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Card><CardBody className="pt-4"><p className="text-xs text-muted-foreground">Total Users</p><p className="mt-1 text-2xl font-semibold">{s.totalUsers}</p><p className="mt-1 text-xs text-muted-foreground">{s.activeUsers} active · {s.disabledUsers} disabled</p></CardBody></Card>
+        <Card><CardBody className="pt-4"><p className="text-xs text-muted-foreground">Total Users</p><p className="mt-1 text-2xl font-semibold">{s.totalUsers}</p><p className="mt-1 text-xs text-muted-foreground">{s.activeUsers} active · {s.disabledUsers} disabled{maxUsers != null ? ` · ${usedSeats}/${maxUsers} seats` : ''}</p></CardBody></Card>
         <Card><CardBody className="pt-4"><p className="text-xs text-muted-foreground">Admins &amp; Security</p><p className="mt-1 text-2xl font-semibold">{s.adminCount}</p><p className="mt-1 text-xs text-muted-foreground">{s.lockedUsers} locked · {s.invitedUsers} invited</p></CardBody></Card>
         <Card><CardBody className="pt-4"><p className="text-xs text-muted-foreground">Temp Passwords Pending</p><p className="mt-1 text-2xl font-semibold">{s.mustChangePasswordCount}</p><p className="mt-1 text-xs text-muted-foreground">Waiting for user password update</p></CardBody></Card>
         <Card><CardBody className="pt-4"><p className="text-xs text-muted-foreground">Org Recordings</p><p className="mt-1 text-2xl font-semibold">{s.totalRecordings}</p><p className="mt-1 text-xs text-muted-foreground">{fmtTalk(s.totalDurationSeconds)} total call time</p></CardBody></Card>

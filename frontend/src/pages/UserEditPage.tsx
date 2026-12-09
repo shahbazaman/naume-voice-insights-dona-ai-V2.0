@@ -15,7 +15,7 @@ export default function UserEditPage() {
   const groups = useQuery({ queryKey: ['groups'], queryFn: () => api<Grp[]>('/user-groups') });
   const [f, setF] = useState<{ name: string; role: string; status: string; agentName: string; groupId: string } | null>(null); const [link, setLink] = useState('');
   useEffect(() => { const u = user.data; if (u) setF({ name: u.name, role: u.role, status: u.status === 'invited' ? 'active' : u.status, agentName: u.agentName ?? '', groupId: u.groupId ?? '' }); }, [user.data]);
-  const save = useApiMutation<NonNullable<typeof f>>({ path: `/users/${id}`, method: 'PATCH', invalidate: ['users', 'user'], success: 'User saved', body: (v) => ({ name: v.name, role: v.role, status: v.status, agentName: v.agentName || undefined, groupId: v.groupId || null }) });
+  const save = useApiMutation<NonNullable<typeof f>>({ path: `/users/${id}`, method: 'PATCH', invalidate: ['users', 'user', 'admin-dashboard', 'billing'], success: 'User saved', body: (v) => ({ name: v.name, role: v.role, status: v.status, agentName: v.agentName || undefined, groupId: v.groupId || null }) });
   const reset = useApiMutation<void, { resetLink: string }>({ path: `/users/${id}/send-reset`, onSuccess: (d) => setLink(d.resetLink) });
   if (user.isLoading || !f) return <PageLoader />;
   return (

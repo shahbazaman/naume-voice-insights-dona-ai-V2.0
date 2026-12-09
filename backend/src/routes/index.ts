@@ -96,9 +96,9 @@ export function buildRouter(): Router {
   r.get('/api-keys', auth, apiKeys.list);
   r.post('/api-keys', auth, requirePrivilege('manage_api_keys'), validate(V.apiKeyBody), apiKeys.create);
   r.delete('/api-keys/:id', auth, id, apiKeys.revoke);
-  r.get('/settings', auth, settings.get);
+  r.get('/settings', auth, requireAdmin, settings.get);
   r.put('/settings', auth, requirePrivilege('manage_settings'), validate(V.settingsBody), settings.update);
-  r.get('/organization', auth, orgProfile.get);
+  r.get('/organization', auth, requireAdmin, orgProfile.get);
   r.put('/organization', auth, requireAdmin, validate(V.orgProfileBody), orgProfile.update);
   r.get('/billing', auth, requireAdmin, billing);
   r.get('/queue', auth, requirePrivilege('manage_queue'), queue.status);

@@ -13,15 +13,17 @@ import { Badge, Card, EmptyState, ErrorNote, Field, Input, PageLoader, Select, S
 
 export interface U { id: string; name: string; email: string; role: 'admin' | 'member'; status: string; privileges: string[]; agentName?: string; groupId?: string | null }
 interface Lic { _id: string; code: string; deviceId?: string; userId?: string }
+interface Quota { usedSeats?: number; maxUsers?: number | null; activeDevices?: number; unusedLicences?: number; maxDevices?: number | null }
 
 export default function UsersPage() {
   const { me } = useAuth();
   const { data, isLoading, error } = useQuery({ queryKey: ['users'], queryFn: () => api<U[]>('/users') });
   const lic = useQuery({ queryKey: ['licences'], queryFn: () => api<Lic[]>('/licences') });
+  const quota = useQuery({ queryKey: ['billing'], queryFn: () => api<Quota>('/billing') });
   const [open, setOpen] = useState(false); const [link, setLink] = useState<string | null>(null);
   const [creds, setCreds] = useState<{ email: string; password: string } | null>(null);
   const [f, setF] = useState({ email: '', name: '', role: 'member', mode: 'password', password: '' });
-  const create = useApiMutation<typeof f, { inviteLink?: string }>({ path: '/users', invalidate: ['users', 'admin-dashboard'], success: 'User created',
+  const create = useApiMutation<typeof f, { inviteLink?: string }>({ path: '/users', invalidate: ['users', 'admin-dashboard', 'billing'], success: 'User created',
     body: (v) => ({ email: v.email, name: v.name || undefined, role: v.role, mode: v.mode, ...(v.mode === 'password' && { password: v.password, mustChangePassword: true }) }),
     onSuccess: (d, vars) => {
       setOpen(false);
@@ -29,20 +31,33 @@ export default function UsersPage() {
       setF({ email: '', name: '', role: 'member', mode: 'password', password: '' });
       if (d.inviteLink) setLink(d.inviteLink);
     } });
-  const del = useApiMutation<string>({ path: (id) => `/users/${id}`, method: 'DELETE', invalidate: ['users'], success: 'User deleted' });
-  const newLic = useApiMutation({ path: '/licences', invalidate: ['licences'], success: 'Device licence created' });
+  const del = useApiMutation<string>({ path: (id) => `/users/${id}`, method: 'DELETE', invalidate: ['users', 'admin-dashboard', 'billing'], success: 'User deleted' });
+  const newLic = useApiMutation({ path: '/licences', invalidate: ['licences', 'billing'], success: 'Device licence created' });
   if (isLoading || !data) return <PageLoader />;
   const free = lic.data?.filter((l) => !l.deviceId) ?? [];
+  const usedSeats = quota.data?.usedSeats ?? data.filter((u) => u.status !== 'disabled').length;
+  const maxUsers = quota.data?.maxUsers ?? null;
+  const seatFull = maxUsers != null && usedSeats >= maxUsers;
+  const activeDevices = quota.data?.activeDevices ?? 0;
+  const maxDevices = quota.data?.maxDevices ?? null;
+  const deviceFull = maxDevices != null && activeDevices + free.length >= maxDevices;
   return (
     <div className="mx-auto max-w-5xl space-y-4"><ErrorNote error={error} />
-      <div className="flex items-center gap-2"><span className="text-sm text-muted-foreground">{data.length} users</span><Button className="ml-auto" onClick={() => setOpen(true)}><Plus className="size-4" />Add User</Button></div>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-sm text-muted-foreground">
+          {data.length} users{maxUsers != null ? ` · ${usedSeats} / ${maxUsers} seats used` : ''}
+        </span>
+        {seatFull && <Badge tone="warning">Seat limit reached</Badge>}
+        <Button className="ml-auto" disabled={seatFull} onClick={() => setOpen(true)}><Plus className="size-4" />Add User</Button>
+      </div>
+      {seatFull && <p className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">Maximum user limit ({maxUsers}) reached. Disable an inactive user or contact your administrator/provider to expand seats.</p>}
       <Card><Table><thead><tr><Th>Name</Th><Th>Email</Th><Th>Role</Th><Th>Status</Th><Th>Privileges</Th><Th>Actions</Th></tr></thead><tbody>
         {data.map((u) => <tr key={u.id}><Td className="font-medium">{u.name}</Td><Td>{u.email}</Td><Td><Badge tone={u.role === 'admin' ? 'primary' : 'neutral'} className="capitalize">{u.role}</Badge></Td><Td><StatusBadge status={u.status} /></Td>
           <Td className="max-w-xs text-xs text-muted-foreground">{u.role === 'admin' ? 'All' : u.privileges.length ? u.privileges.join(', ') : 'None'}</Td>
           <Td><div className="flex gap-1"><Link to={`/admin/users/${u.id}`} aria-label={`Edit ${u.name}`}><Button size="icon" variant="ghost"><Pencil className="size-4" /></Button></Link>
             {u.id !== me?.user.id && <Button size="icon" variant="ghost" aria-label={`Delete ${u.name}`} onClick={() => confirm(`Delete ${u.name}? Their sessions end immediately.`) && del.mutate(u.id)}><Trash2 className="size-4" /></Button>}</div></Td></tr>)}</tbody></Table>
         {!data.length && <EmptyState title="No users" />}</Card>
-      <Card className="space-y-2 p-5"><div className="flex items-center justify-between"><div><p className="font-medium">Device licences</p><p className="text-xs text-muted-foreground">Codes for registering Android sync devices. {free.length} unused.</p></div><Button variant="outline" size="sm" loading={newLic.isPending} onClick={() => newLic.mutate()}>Generate licence</Button></div>
+      <Card className="space-y-2 p-5"><div className="flex items-center justify-between gap-2"><div><p className="font-medium">Device licences</p><p className="text-xs text-muted-foreground">Codes for registering Android sync devices. {free.length} unused{maxDevices != null ? ` · ${activeDevices} / ${maxDevices} active devices` : ''}.</p></div><Button variant="outline" size="sm" disabled={deviceFull} loading={newLic.isPending} onClick={() => newLic.mutate()}>Generate licence</Button></div>
         {!!free.length && <div className="flex flex-wrap gap-2">{free.map((l) => <button key={l._id} className="rounded-md border px-2 py-1 font-mono text-xs hover:bg-accent cursor-pointer" onClick={() => { void navigator.clipboard.writeText(l.code); toast.success('Copied'); }}>{l.code}</button>)}</div>}</Card>
       <Modal open={open} onClose={() => setOpen(false)} title="Add user" footer={<><Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button><Button loading={create.isPending} disabled={!f.email || (f.mode === 'password' && f.password.length < 10)} onClick={() => create.mutate(f)}>Add user</Button></>}>
         <Field label="Email">{(id) => <Input id={id} type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} />}</Field>

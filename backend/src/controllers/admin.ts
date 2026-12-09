@@ -1,7 +1,7 @@
 import type { Request, Response } from 'express';
 import mongoose, { Types } from 'mongoose';
 import { GoogleGenAI } from '@google/genai';
-import { AIAnalysis, ApiKey, Device, Integration, Organization, ProcessingJob, Recording, Session, Summary, Template, Transcript, Translation, User, UserGroup, WorkerHeartbeat } from '../models/index.js';
+import { AIAnalysis, ApiKey, Device, DeviceLicence, Integration, Organization, ProcessingJob, Recording, Session, Summary, Template, Transcript, Translation, User, UserGroup, WorkerHeartbeat, activeDeviceFilter, unusedLicenceFilter } from '../models/index.js';
 import { audit } from '../services/auditService.js';
 import { hashPassword, revokeAllSessions } from '../services/authService.js';
 import { createResetToken } from '../services/authService.js';
@@ -87,11 +87,20 @@ async function assertNotLastAdmin(orgId: string, userId: string) {
   const admins = await User.countDocuments({ organizationId: orgId, role: 'admin', status: 'active', _id: { $ne: userId } });
   if (admins === 0) throw conflict('At least one active administrator is required');
 }
+async function assertSeatAvailable(orgId: string) {
+  const maxUsers = env().MAX_USERS;
+  if (maxUsers <= 0) return;
+  const used = await User.countDocuments({ organizationId: orgId, status: { $ne: 'disabled' } });
+  if (used >= maxUsers) {
+    throw forbidden(`User seat limit (${maxUsers}) reached. Disable an existing user or contact your administrator/provider to increase capacity.`);
+  }
+}
 export const users = {
   list: asyncHandler(async (req, res) => ok(res, (await User.find({ organizationId: org(req) }).sort({ createdAt: 1 }).lean()).map(publicUser))),
   get: asyncHandler(async (req, res) => { const u = await User.findOne({ _id: pid(req), organizationId: org(req) }).lean(); if (!u) throw notFound(); ok(res, publicUser(u)); }),
   create: asyncHandler(async (req, res) => {
     const b = req.body;
+    await assertSeatAvailable(org(req));
     if (await User.exists({ email: b.email })) throw conflict('A user with this email already exists');
     if (b.groupId && !(await UserGroup.exists({ _id: b.groupId, organizationId: org(req) }))) throw badRequest('Unknown group');
     const u = await User.create({
@@ -112,6 +121,7 @@ export const users = {
     const b = req.body;
     if (String(u._id) === req.auth!.userId && (b.role === 'member' || b.status === 'disabled')) throw forbidden('You cannot demote or disable yourself');
     if (u.role === 'admin' && (b.role === 'member' || b.status === 'disabled')) await assertNotLastAdmin(org(req), pid(req));
+    if (u.status === 'disabled' && b.status && b.status !== 'disabled') await assertSeatAvailable(org(req));
     if (b.groupId && !(await UserGroup.exists({ _id: b.groupId, organizationId: org(req) }))) throw badRequest('Unknown group');
     Object.assign(u, { ...b, groupId: b.groupId === null ? undefined : b.groupId ?? u.groupId });
     await u.save();
@@ -121,6 +131,7 @@ export const users = {
   }),
   setTemporaryPassword: asyncHandler(async (req, res) => {
     const u = await User.findOne({ _id: pid(req), organizationId: org(req) }); if (!u) throw notFound();
+    if (u.status === 'disabled') await assertSeatAvailable(org(req));
     u.passwordHash = await hashPassword(req.body.password);
     u.status = 'active';
     u.mustChangePassword = req.body.mustChangePassword ?? true;
@@ -174,7 +185,7 @@ export const adminDashboard = asyncHandler(async (req, res) => {
         ])
       : Promise.resolve([]),
     Device.aggregate<{ _id: Types.ObjectId; devices: number }>([
-      { $match: { organizationId: orgId, revokedAt: { $exists: false } } },
+      { $match: activeDeviceFilter(orgId) },
       { $group: { _id: '$userId', devices: { $sum: 1 } } },
     ]),
   ]);
@@ -198,11 +209,20 @@ export const adminDashboard = asyncHandler(async (req, res) => {
       devicesCount: devices.get(id) ?? 0,
     };
   });
+  const maxUsers = env().MAX_USERS > 0 ? env().MAX_USERS : null;
+  const maxDevices = env().MAX_DEVICES > 0 ? env().MAX_DEVICES : null;
+  const activeUsers = rows.filter((u) => u.status === 'active').length;
+  const invitedUsers = rows.filter((u) => u.status === 'invited').length;
+  const activeDevices = rows.reduce((s, u) => s + u.devicesCount, 0);
   const summary = {
     totalUsers: rows.length,
-    activeUsers: rows.filter((u) => u.status === 'active').length,
-    invitedUsers: rows.filter((u) => u.status === 'invited').length,
+    activeUsers,
+    invitedUsers,
     disabledUsers: rows.filter((u) => u.status === 'disabled').length,
+    usedSeats: activeUsers + invitedUsers,
+    maxUsers,
+    activeDevices,
+    maxDevices,
     lockedUsers: rows.filter((u) => u.isLocked).length,
     adminCount: rows.filter((u) => u.role === 'admin').length,
     mustChangePasswordCount: rows.filter((u) => u.mustChangePassword).length,
@@ -292,10 +312,29 @@ export const orgProfile = {
   }),
 };
 export const billing = asyncHandler(async (req, res) => {
-  const o = await Organization.findById(org(req)).lean();
-  ok(res, { organization: { name: o?.name, slug: o?.slug }, plan: o?.subscriptionPlan, seats: o?.seats, trialEndsAt: o?.trialEndsAt,
+  const e = env();
+  const [o, usedSeats, activeDevices, unusedLicences] = await Promise.all([
+    Organization.findById(org(req)).lean(),
+    User.countDocuments({ organizationId: org(req), status: { $ne: 'disabled' } }),
+    Device.countDocuments(activeDeviceFilter(org(req))),
+    DeviceLicence.countDocuments(unusedLicenceFilter(org(req))),
+  ]);
+  const maxUsers = e.MAX_USERS > 0 ? e.MAX_USERS : null;
+  const maxDevices = e.MAX_DEVICES > 0 ? e.MAX_DEVICES : null;
+  ok(res, {
+    organization: { name: o?.name, slug: o?.slug },
+    plan: o?.subscriptionPlan,
+    seats: maxUsers ?? o?.seats,
+    usedSeats,
+    maxUsers,
+    activeDevices,
+    unusedLicences,
+    maxDevices,
+    trialEndsAt: o?.trialEndsAt,
     plans: [{ id: 'trial', name: 'Free trial', priceLabel: 'Free' }, { id: 'team', name: 'Team', priceLabel: 'Not configured' }],
-    paymentsEnabled: false, note: 'No payment processor is connected. Plans are display-only.' });
+    paymentsEnabled: false,
+    note: 'No payment processor is connected. Server-enforced seat/device caps are controlled by environment configuration only.',
+  });
 });
 export const queue = {
   status: asyncHandler(async (req, res) => {

@@ -46,6 +46,8 @@ const schema = z
     DELETE_AUDIO_ON_SUCCESS: bool,
     DB_MAX_MB: z.coerce.number().int().min(0).default(420),
     DB_RETENTION_DAYS: z.coerce.number().int().min(0).default(0),
+    MAX_USERS: z.coerce.number().int().min(0).default(0),
+    MAX_DEVICES: z.coerce.number().int().min(0).default(0),
     MAX_UPLOAD_MB: z.coerce.number().positive().default(500),
     MAX_DURATION_MIN: z.coerce.number().positive().default(240),
     SIGNED_URL_TTL_SEC: z.coerce.number().int().positive().default(600),

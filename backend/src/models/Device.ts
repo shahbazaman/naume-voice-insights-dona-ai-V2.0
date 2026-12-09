@@ -1,4 +1,4 @@
-import { Schema, model } from 'mongoose';
+import { Schema, model, type Types } from 'mongoose';
 
 const deviceSchema = new Schema(
   {
@@ -27,3 +27,14 @@ const licenceSchema = new Schema(
   { timestamps: true },
 );
 export const DeviceLicence = model('DeviceLicence', licenceSchema);
+
+export const activeDeviceFilter = (organizationId: Types.ObjectId | string) => ({
+  organizationId,
+  syncEnabled: true,
+  $or: [{ revokedAt: { $exists: false } }, { revokedAt: null }],
+});
+
+export const unusedLicenceFilter = (organizationId: Types.ObjectId | string) => ({
+  organizationId,
+  $or: [{ deviceId: { $exists: false } }, { deviceId: null }],
+});
