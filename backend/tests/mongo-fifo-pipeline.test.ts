@@ -741,22 +741,51 @@ describe('MongoDB FIFO queue, worker recovery, and 6 cost optimizations', () => 
     expect(sumStore.rows).toHaveLength(0);
     expect(anaStore.rows).toHaveLength(0);
 
-    // 2. Test DB_MAX_MB (512 MB cap guard) deletes oldest batch first until under 85% target.
+    // 2. Test DB_MAX_MB Stage 1 trims oldest 100 Transcripts while PRESERVING Recording scores, Summary, AIAnalysis, and newest Transcript.
+    const rScoreKeep = await Recording.create({
+      organizationId: orgId, userId, source: 'upload', filename: 'scored-old.wav', status: 'completed',
+      scores: { professional: 88, happiness: 82, service: 90 },
+      createdAt: new Date('2026-11-20T00:00:00Z'),
+    });
+    for (let i = 0; i < 100; i++) {
+      await Transcript.create({
+        recordingId: rScoreKeep._id, organizationId: orgId, originalLanguage: 'ml', fullText: `heavy-${i}`,
+        createdAt: new Date(Date.UTC(2026, 10, 20, 0, i)),
+      });
+    }
+    await Summary.create({ recordingId: rScoreKeep._id, organizationId: orgId, overview: 'kept summary' });
+    await AIAnalysis.create({ recordingId: rScoreKeep._id, organizationId: orgId, sentiment: 'positive', customerIntent: 'buy', urgency: 'low', resolutionStatus: 'resolved' });
+
+    const stage1Res = await cleanupOldDatabaseRecords({
+      now: new Date('2026-12-09T00:00:00Z'),
+      dbMaxMb: 420,
+      dbRetentionDays: 0,
+      getStatsMb: async () => (trStore.rows.length <= 1 ? 320 : 445),
+    });
+    expect(stage1Res.transcriptsPruned).toBe(100);
+    expect(stage1Res.recordingsPruned).toBe(0);
+    expect(recStore.rows.some((x) => x.filename === 'scored-old.wav')).toBe(true);
+    expect(sumStore.rows.some((x) => x.overview === 'kept summary')).toBe(true);
+    expect(anaStore.rows).toHaveLength(1);
+    expect(trStore.rows.map((x) => x.fullText)).toEqual(['new text']);
+
+    // 3. Test DB_MAX_MB Stage 2 falls back to purging oldest full recordings only if still above target after Stage 1.
+    trStore.rows.length = 0;
     for (let i = 0; i < 100; i++) {
       await Recording.create({
         organizationId: orgId, userId, source: 'upload', filename: `batch-${i}.wav`, status: 'completed',
-        createdAt: new Date(Date.UTC(2026, 11, 1, 0, i)),
+        createdAt: new Date(Date.UTC(2026, 10, 1, 0, i)),
       });
     }
     const sizeRes = await cleanupOldDatabaseRecords({
       now: new Date('2026-12-09T00:00:00Z'),
       dbMaxMb: 420,
       dbRetentionDays: 0,
-      getStatsMb: async () => (recStore.rows.length <= 1 ? 320 : 445),
+      getStatsMb: async () => (recStore.rows.length <= 2 ? 320 : 445),
     });
     expect(sizeRes.recordingsPruned).toBe(100);
     expect(sizeRes.beforeMb).toBe(445);
     expect(sizeRes.afterMb).toBe(320);
-    expect(recStore.rows.map((x) => x.filename)).toEqual(['new.wav']);
+    expect(recStore.rows.map((x) => x.filename)).toEqual(['new.wav', 'scored-old.wav']);
   });
 });

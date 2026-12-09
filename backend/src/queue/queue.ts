@@ -265,16 +265,20 @@ async function defaultDbUsedMb(): Promise<number | null> {
 }
 
 /**
- * Protects 512 MB free-tier databases from write-lockouts by pruning completed job history (>7d),
- * optional age-expired recordings (DB_RETENTION_DAYS), and oldest calls when dataSize+indexSize >= DB_MAX_MB.
+ * Protects 512 MB free-tier databases from write-lockouts:
+ * 1) Prunes completed ProcessingJob logs (>7d).
+ * 2) When dataSize+indexSize >= DB_MAX_MB, first trims heavy oldest Transcript + Translation text while
+ *    PRESERVING Recording (Professional/Happiness/Service scores), Summary, and AIAnalysis dashboards.
+ * 3) Only falls back to purging oldest full recordings if still over target or DB_RETENTION_DAYS > 0.
  */
 export async function cleanupOldDatabaseRecords(
   opts: { now?: Date; getStatsMb?: () => Promise<number | null>; dbMaxMb?: number; dbRetentionDays?: number } = {},
-): Promise<{ jobsPruned: number; recordingsPruned: number; beforeMb: number | null; afterMb: number | null }> {
+): Promise<{ jobsPruned: number; transcriptsPruned: number; recordingsPruned: number; beforeMb: number | null; afterMb: number | null }> {
   const now = opts.now ?? new Date();
   const cfg = env();
   const maxMb = opts.dbMaxMb ?? cfg.DB_MAX_MB;
   const retentionDays = opts.dbRetentionDays ?? cfg.DB_RETENTION_DAYS;
+  let transcriptsPruned = 0;
   let recordingsPruned = 0;
 
   const jobCutoff = new Date(now.getTime() - 7 * 86_400_000);
@@ -307,6 +311,29 @@ export async function cleanupOldDatabaseRecords(
   if (maxMb > 0 && beforeMb !== null && beforeMb >= maxMb) {
     const targetMb = maxMb * 0.85;
     let currentMb = beforeMb;
+
+    // Stage 1: Trim heavy oldest Transcript/Translation text first, keeping scores + Summary + AIAnalysis intact.
+    for (let batch = 0; batch < 20 && currentMb > targetMb; batch++) {
+      const oldTx = await Transcript.find({})
+        .sort({ createdAt: 1, _id: 1 })
+        .limit(100)
+        .select('_id recordingId')
+        .lean();
+      if (!oldTx.length) break;
+      const txIds = oldTx.map((t) => t._id);
+      const recIds = oldTx.map((t) => t.recordingId);
+      await Promise.all([
+        Transcript.deleteMany({ _id: { $in: txIds } }),
+        Translation.deleteMany({ recordingId: { $in: recIds } }),
+        ProcessingJob.deleteMany({ recordingId: { $in: recIds } }),
+      ]);
+      transcriptsPruned += oldTx.length;
+      const nextMb = await readUsedMb().catch(() => null);
+      if (nextMb === null) break;
+      currentMb = nextMb;
+    }
+
+    // Stage 2: Only if still over target after heavy transcript trimming, purge oldest full recordings.
     for (let batch = 0; batch < 20 && currentMb > targetMb; batch++) {
       const oldest = await Recording.find({ status: { $in: ['completed', 'failed'] } })
         .sort({ createdAt: 1, _id: 1 })
@@ -319,13 +346,17 @@ export async function cleanupOldDatabaseRecords(
       if (nextMb === null) break;
       currentMb = nextMb;
     }
+
     afterMb = currentMb;
-    if (recordingsPruned > 0) {
-      logger.warn({ beforeMb: Math.round(beforeMb), afterMb: Math.round(afterMb ?? beforeMb), recordingsPruned, jobsPruned }, 'auto-pruned oldest DB records to stay under DB_MAX_MB');
+    if (transcriptsPruned > 0 || recordingsPruned > 0) {
+      logger.warn(
+        { beforeMb: Math.round(beforeMb), afterMb: Math.round(afterMb ?? beforeMb), transcriptsPruned, recordingsPruned, jobsPruned },
+        'auto-pruned oldest DB records to stay under DB_MAX_MB',
+      );
     }
   }
 
-  return { jobsPruned, recordingsPruned, beforeMb, afterMb };
+  return { jobsPruned, transcriptsPruned, recordingsPruned, beforeMb, afterMb };
 }
 
 /** Creates (at most one) active job per recording attempt and pushes it to the configured queue. */
