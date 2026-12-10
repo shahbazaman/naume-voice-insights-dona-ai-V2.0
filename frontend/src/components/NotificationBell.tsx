@@ -123,7 +123,7 @@ export function NotificationBell() {
       </button>
 
       {open && (
-        <div role="dialog" aria-label="Notifications" className="fixed right-3 top-16 z-50 w-[calc(100vw-1.5rem)] max-w-sm rounded-xl border bg-card p-3 shadow-xl sm:absolute sm:right-0 sm:top-full sm:mt-2 sm:w-80">
+        <div role="dialog" aria-label="Notifications" className="glass-neo fixed right-3 top-16 z-50 w-[calc(100vw-1.5rem)] max-w-sm rounded-2xl p-3 sm:absolute sm:right-0 sm:top-full sm:mt-2 sm:w-80">
           <div className="mb-2 flex items-center justify-between gap-2 border-b pb-2">
             <span className="text-sm font-semibold">Notifications</span>
             {unread > 0 && (

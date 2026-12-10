@@ -1,12 +1,12 @@
 {
-  "name": "Voice Insights",
-  "short_name": "Voice Insights",
-  "description": "Call recording transcription, translation, summary, and quality analytics.",
+  "name": "NCall AI",
+  "short_name": "NCall AI",
+  "description": "Sales call intelligence: transcription, translation, summary, and quality analytics by Naume.",
   "start_url": "/dashboard",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#f4f5f7",
-  "theme_color": "#7c49e3",
+  "background_color": "#EBDECD",
+  "theme_color": "#7B392D",
   "orientation": "any",
   "icons": [
     {

@@ -1,40 +1,156 @@
 @import 'tailwindcss';
 @import '@fontsource-variable/inter';
 @import '@fontsource-variable/geist-mono';
+@import '@fontsource/oswald/700.css';
 
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* Light tokens: taken from the reference's inlined CSS. Dark tokens: ASSUMED (never captured). */
+/* NCall AI Palette: Maroon #7B392D · Terracotta #A5513F · Logo Cream #EBDECD (Glassmorphism + Neumorphism) */
 :root {
-  --background: #f4f5f7; --foreground: #050609; --card: #ffffff; --card-foreground: #050609;
-  --primary: #7c49e3; --primary-foreground: #fcfcfc; --muted: #e6e8eb; --muted-foreground: #66696f;
-  --accent: #e5e3ec; --accent-foreground: #14161b; --destructive: #ee343b; --border: #d6d7db; --ring: #7c49e3;
-  --sidebar: #f0f2f4; --sidebar-foreground: #050609; --sidebar-accent: #e3e4e9; --sidebar-border: #d6d7db;
-  --radius: 0.75rem;
+  --brand-maroon: #7b392d;
+  --brand-terracotta: #a5513f;
+  --brand-cream: #ebdecd;
+
+  --background: #ebdecd;
+  --foreground: #2e140f;
+  --card: rgba(249, 242, 233, 0.72);
+  --card-foreground: #2e140f;
+  --primary: #7b392d;
+  --primary-foreground: #faf4ec;
+  --muted: #e0ceba;
+  --muted-foreground: #6c463d;
+  --accent: rgba(165, 81, 63, 0.14);
+  --accent-foreground: #3a1912;
+  --destructive: #c8332b;
+  --border: rgba(123, 57, 45, 0.16);
+  --ring: #a5513f;
+  --sidebar: rgba(244, 233, 219, 0.78);
+  --sidebar-foreground: #2e140f;
+  --sidebar-accent: rgba(165, 81, 63, 0.16);
+  --sidebar-border: rgba(123, 57, 45, 0.14);
+
+  --glass-border: rgba(255, 251, 245, 0.72);
+  --neo-shadow: 9px 9px 22px rgba(92, 42, 31, 0.13), -7px -7px 18px rgba(255, 252, 247, 0.76), inset 1px 1px 0 rgba(255, 253, 249, 0.85);
+  --neo-shadow-sm: 4px 4px 10px rgba(92, 42, 31, 0.11), -3px -3px 8px rgba(255, 252, 247, 0.72), inset 1px 1px 0 rgba(255, 253, 249, 0.75);
+  --neo-inset: inset 2px 2px 5px rgba(92, 42, 31, 0.13), inset -2px -2px 5px rgba(255, 252, 247, 0.78);
+  --radius: 0.9rem;
 }
+
 .dark {
-  --background: #0e0f13; --foreground: #f4f5f7; --card: #16181d; --card-foreground: #f4f5f7;
-  --primary: #9a74ee; --primary-foreground: #0e0f13; --muted: #22252b; --muted-foreground: #9a9da4;
-  --accent: #2a2733; --accent-foreground: #f4f5f7; --destructive: #f2545a; --border: #2c2f36; --ring: #9a74ee;
-  --sidebar: #121419; --sidebar-foreground: #f4f5f7; --sidebar-accent: #22252b; --sidebar-border: #2c2f36;
+  --background: #1d0e0b;
+  --foreground: #ebdecd;
+  --card: rgba(54, 24, 18, 0.7);
+  --card-foreground: #ebdecd;
+  --primary: #a5513f;
+  --primary-foreground: #faf4ec;
+  --muted: #391b15;
+  --muted-foreground: #cbb6a2;
+  --accent: rgba(235, 222, 205, 0.12);
+  --accent-foreground: #faf4ec;
+  --destructive: #e05a52;
+  --border: rgba(235, 222, 205, 0.15);
+  --ring: #c86d59;
+  --sidebar: rgba(43, 19, 14, 0.8);
+  --sidebar-foreground: #ebdecd;
+  --sidebar-accent: rgba(165, 81, 63, 0.24);
+  --sidebar-border: rgba(235, 222, 205, 0.13);
+
+  --glass-border: rgba(235, 222, 205, 0.16);
+  --neo-shadow: 10px 10px 26px rgba(8, 3, 2, 0.62), -6px -6px 16px rgba(165, 81, 63, 0.11), inset 1px 1px 0 rgba(235, 222, 205, 0.13);
+  --neo-shadow-sm: 4px 4px 12px rgba(8, 3, 2, 0.55), -3px -3px 8px rgba(165, 81, 63, 0.1), inset 1px 1px 0 rgba(235, 222, 205, 0.1);
+  --neo-inset: inset 2px 2px 6px rgba(8, 3, 2, 0.52), inset -2px -2px 5px rgba(165, 81, 63, 0.12);
 }
+
 @theme inline {
   --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
   --font-mono: 'Geist Mono Variable', ui-monospace, monospace;
-  --color-background: var(--background); --color-foreground: var(--foreground);
-  --color-card: var(--card); --color-card-foreground: var(--card-foreground);
-  --color-primary: var(--primary); --color-primary-foreground: var(--primary-foreground);
-  --color-muted: var(--muted); --color-muted-foreground: var(--muted-foreground);
-  --color-accent: var(--accent); --color-accent-foreground: var(--accent-foreground);
-  --color-destructive: var(--destructive); --color-border: var(--border); --color-ring: var(--ring);
-  --color-sidebar: var(--sidebar); --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar-accent: var(--sidebar-accent); --color-sidebar-border: var(--sidebar-border);
-  --radius-lg: var(--radius); --radius-md: calc(var(--radius) - 2px); --radius-sm: calc(var(--radius) - 4px);
+  --font-display: 'Oswald', 'Inter Variable', ui-sans-serif, sans-serif;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-border: var(--sidebar-border);
+  --radius-lg: var(--radius);
+  --radius-md: calc(var(--radius) - 3px);
+  --radius-sm: calc(var(--radius) - 6px);
 }
+
 @layer base {
-  * { border-color: var(--border); }
-  body { background: var(--background); color: var(--foreground); font-family: var(--font-sans); font-size: 0.875rem; -webkit-font-smoothing: antialiased; }
-  :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+  * {
+    border-color: var(--border);
+  }
+  body {
+    background-color: var(--background);
+    background-image:
+      radial-gradient(at 10% 10%, rgba(165, 81, 63, 0.18) 0px, transparent 48%),
+      radial-gradient(at 88% 12%, rgba(255, 250, 244, 0.65) 0px, transparent 42%),
+      radial-gradient(at 82% 88%, rgba(123, 57, 45, 0.14) 0px, transparent 50%),
+      radial-gradient(at 15% 85%, rgba(255, 248, 240, 0.5) 0px, transparent 45%);
+    background-attachment: fixed;
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    font-size: 0.875rem;
+    -webkit-font-smoothing: antialiased;
+  }
+  .dark body {
+    background-image:
+      radial-gradient(at 12% 12%, rgba(123, 57, 45, 0.42) 0px, transparent 48%),
+      radial-gradient(at 88% 16%, rgba(165, 81, 63, 0.22) 0px, transparent 44%),
+      radial-gradient(at 78% 88%, rgba(92, 37, 27, 0.34) 0px, transparent 52%);
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
 }
-.section-label { font-size: 0.6875rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted-foreground); }
-@media (prefers-reduced-motion: reduce) { * { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; } }
+
+.glass-neo {
+  background: var(--card);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--neo-shadow);
+  backdrop-filter: blur(16px) saturate(135%);
+  -webkit-backdrop-filter: blur(16px) saturate(135%);
+}
+
+.glass-neo-sm {
+  background: var(--card);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--neo-shadow-sm);
+  backdrop-filter: blur(12px) saturate(130%);
+  -webkit-backdrop-filter: blur(12px) saturate(130%);
+}
+
+.neo-inset {
+  background: color-mix(in srgb, var(--background) 62%, var(--card));
+  box-shadow: var(--neo-inset);
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.section-label {
+  font-size: 0.6875rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted-foreground);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

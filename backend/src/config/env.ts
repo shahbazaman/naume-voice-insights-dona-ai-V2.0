@@ -55,7 +55,7 @@ const schema = z
     AI_COST_INPUT_PER_MTOK: z.coerce.number().min(0).default(0),
     AI_COST_OUTPUT_PER_MTOK: z.coerce.number().min(0).default(0),
     ALLOW_REGISTRATION: z.enum(['true', 'false']).default('true').transform((v) => v === 'true'),
-    APP_NAME: z.string().default('Voice Insights'),
+    APP_NAME: z.string().default('NCall AI'),
   })
   .transform((v) => ({
     ...v,

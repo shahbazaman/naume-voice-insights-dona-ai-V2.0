@@ -25,10 +25,10 @@ const useDash = (period: string, agent: string) => useQuery({
 
 function PeriodTabs({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   return (
-    <div role="group" aria-label="Period" className="inline-flex w-full max-w-full flex-nowrap items-center overflow-x-auto rounded-lg border bg-card p-0.5 sm:w-auto">
+    <div role="group" aria-label="Period" className="glass-neo-sm inline-flex w-full max-w-full flex-nowrap items-center overflow-x-auto rounded-xl p-1 sm:w-auto">
       {PERIODS.map(([k, l]) => (
         <button key={k} aria-pressed={value === k} onClick={() => onChange(k)}
-          className={cn('shrink-0 whitespace-nowrap rounded-md px-2 py-1.5 text-[11px] cursor-pointer sm:px-3 sm:text-xs', value === k ? 'bg-primary text-primary-foreground' : 'hover:bg-accent')}>
+          className={cn('shrink-0 whitespace-nowrap rounded-lg px-2 py-1.5 text-[11px] transition-all cursor-pointer sm:px-3 sm:text-xs', value === k ? 'bg-gradient-to-br from-[#7B392D] to-[#A5513F] text-primary-foreground shadow-sm' : 'hover:bg-accent')}>
           {l}
         </button>
       ))}
@@ -73,7 +73,7 @@ export default function DashboardPage() {
           {data.callsOverTime.length ? <ResponsiveContainer><AreaChart data={data.callsOverTime}><CartesianGrid strokeDasharray="3 3" stroke="var(--border)" /><XAxis dataKey="date" fontSize={11} /><YAxis allowDecimals={false} fontSize={11} /><Tooltip /><Area dataKey="calls" stroke="var(--primary)" fill="var(--primary)" fillOpacity={0.15} /></AreaChart></ResponsiveContainer> : <EmptyState title="No calls in this period" />}</CardBody></Card>
         <Card><CardHeader><CardTitle>Quality Scores Over Time</CardTitle></CardHeader><CardBody className="h-64">
           {data.qualityOverTime.length ? <ResponsiveContainer><LineChart data={data.qualityOverTime}><CartesianGrid strokeDasharray="3 3" stroke="var(--border)" /><XAxis dataKey="date" fontSize={11} /><YAxis domain={[0, 100]} fontSize={11} /><Tooltip /><Legend />
-            <Line dataKey="happiness" name="Happiness" stroke="#10b981" dot={false} /><Line dataKey="professional" name="Professional" stroke="#7c49e3" dot={false} /><Line dataKey="service" name="Service" stroke="#3b82f6" dot={false} /></LineChart></ResponsiveContainer> : <EmptyState title="No scored calls yet" />}</CardBody></Card>
+            <Line dataKey="happiness" name="Happiness" stroke="#10b981" strokeWidth={2} dot={false} /><Line dataKey="professional" name="Professional" stroke="#7B392D" strokeWidth={2} dot={false} /><Line dataKey="service" name="Service" stroke="#A5513F" strokeWidth={2} dot={false} /></LineChart></ResponsiveContainer> : <EmptyState title="No scored calls yet" />}</CardBody></Card>
       </div>
       <div className="grid gap-4 lg:grid-cols-3">
         <Card className="min-w-0"><CardHeader><CardTitle>Sentiment Distribution</CardTitle></CardHeader><CardBody className="space-y-3">

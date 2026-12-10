@@ -10,7 +10,7 @@ import { ScoreRing } from '@/components/ScoreRing';
 import { api, ApiError, getAccessToken, setAccessToken } from '@/lib/api';
 import { fmtDuration, fmtTalk, scoreColor } from '@/lib/utils';
 
-const ME = { user: { id: 'u1', name: 'Asha Rao', email: 'asha@x.co', role: 'member', privileges: [] }, organization: { id: 'o1', name: 'Org', plan: 'trial', trialDaysLeft: 5 }, appName: 'Voice Insights' };
+const ME = { user: { id: 'u1', name: 'Asha Rao', email: 'asha@x.co', role: 'member', privileges: [] }, organization: { id: 'o1', name: 'Org', plan: 'trial', trialDaysLeft: 5 }, appName: 'NCall AI' };
 type Handler = (url: string, init?: RequestInit) => { status?: number; body: unknown } | undefined;
 let handler: Handler; let calls: { url: string; init?: RequestInit }[];
 
@@ -285,5 +285,17 @@ describe('upload page', () => {
     expect(await screen.findByText('recording.mpeg')).toBeInTheDocument();
     const btn = screen.getByRole('button', { name: 'Upload Recording' }); expect(btn).toBeDisabled();
     await userEvent.click(screen.getByRole('checkbox', { name: /I confirm I am authorized/ })); await waitFor(() => expect(btn).toBeEnabled());
+  });
+});
+
+describe('NCall AI brand & theme identity', () => {
+  it('renders NCall AI lockup on login (By Naume) and sidebar (Sales Call Intelligence)', async () => {
+    handler = loggedOut; mount('/login');
+    expect(await screen.findByText('By Naume')).toBeInTheDocument();
+    expect(screen.getByText('NCall')).toBeInTheDocument();
+    expect(screen.getByText('AI')).toBeInTheDocument();
+    cleanup();
+    handler = loggedIn; mount('/dashboard');
+    expect(await screen.findByText('Sales Call Intelligence')).toBeInTheDocument();
   });
 });

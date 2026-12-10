@@ -1,4 +1,4 @@
-const SHELL_CACHE = 'voice-insights-shell-v1';
+const SHELL_CACHE = 'ncall-ai-shell-v2';
 const SHELL_URLS = ['/index.html', '/manifest.webmanifest', '/favicon.svg', '/icon-192.png', '/icon-512.png'];
 
 self.addEventListener('install', (event) => {

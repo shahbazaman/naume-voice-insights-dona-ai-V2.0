@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Download, Share, PlusSquare, Smartphone } from 'lucide-react';
+import { brand } from '@/config/brand';
 import { Button } from './ui/button';
 import { Modal } from './ui/modal';
 
@@ -91,7 +92,7 @@ export function InstallAppButton({ compact = false, sidebar = false, collapsed =
         </Button>
       )}
 
-      <Modal open={iosOpen} onClose={() => setIosOpen(false)} title="Add Voice Insights to Home Screen"
+      <Modal open={iosOpen} onClose={() => setIosOpen(false)} title={`Add ${brand.name} to Home Screen`}
         footer={<Button onClick={() => setIosOpen(false)}>Done</Button>}>
         <ol className="space-y-3 text-sm">
           <li className="flex items-start gap-2.5"><Share className="mt-0.5 size-4 shrink-0 text-primary" /><span>Tap the <strong>Share</strong> button in Safari&apos;s toolbar.</span></li>
@@ -99,7 +100,7 @@ export function InstallAppButton({ compact = false, sidebar = false, collapsed =
         </ol>
       </Modal>
 
-      <Modal open={helpOpen} onClose={() => setHelpOpen(false)} title="Install Voice Insights as an App"
+      <Modal open={helpOpen} onClose={() => setHelpOpen(false)} title={`Install ${brand.name} as an App`}
         footer={<Button onClick={() => setHelpOpen(false)}>Got it</Button>}>
         <p className="text-sm text-muted-foreground">
           Open your browser menu (<strong>⋮</strong> on Android Chrome or the install icon in the desktop address bar) and choose <strong>Install app</strong> or <strong>Add to Home screen</strong>.

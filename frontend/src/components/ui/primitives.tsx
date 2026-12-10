@@ -2,12 +2,12 @@ import { forwardRef, useId, type HTMLAttributes, type InputHTMLAttributes, type 
 import { Inbox, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
-export const Card = ({ className, ...p }: HTMLAttributes<HTMLDivElement>) => <div className={cn('min-w-0 rounded-xl border bg-card text-card-foreground shadow-xs', className)} {...p} />;
+export const Card = ({ className, ...p }: HTMLAttributes<HTMLDivElement>) => <div className={cn('glass-neo min-w-0 rounded-2xl text-card-foreground', className)} {...p} />;
 export const CardHeader = ({ className, ...p }: HTMLAttributes<HTMLDivElement>) => <div className={cn('flex items-center gap-2 px-5 pt-4', className)} {...p} />;
 export const CardTitle = ({ className, ...p }: HTMLAttributes<HTMLHeadingElement>) => <h3 className={cn('text-sm font-semibold', className)} {...p} />;
 export const CardBody = ({ className, ...p }: HTMLAttributes<HTMLDivElement>) => <div className={cn('px-5 pb-5 pt-3', className)} {...p} />;
 
-const field = 'h-9 w-full rounded-md border bg-card px-3 text-sm placeholder:text-muted-foreground disabled:opacity-50';
+const field = 'neo-inset h-9 w-full rounded-lg border px-3 text-sm placeholder:text-muted-foreground disabled:opacity-50 transition-shadow focus:outline-none';
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(({ className, ...p }, r) => <input ref={r} className={cn(field, className)} {...p} />);
 Input.displayName = 'Input';
 export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement>>(({ className, ...p }, r) => <textarea ref={r} className={cn(field, 'h-auto min-h-24 py-2 font-mono text-xs', className)} {...p} />);
@@ -60,8 +60,8 @@ export const ErrorNote = ({ error }: { error: unknown }) => error ? <div role="a
 export function Switch({ checked, onChange, label, disabled }: { checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) {
   return (
     <button type="button" role="switch" aria-checked={checked} aria-label={label} disabled={disabled} onClick={() => onChange(!checked)}
-      className={cn('relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-50 cursor-pointer', checked ? 'bg-primary' : 'bg-muted')}>
-      <span className={cn('absolute top-0.5 left-0.5 size-5 rounded-full bg-white shadow transition-transform', checked && 'translate-x-5')} />
+      className={cn('neo-inset relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-50 cursor-pointer', checked ? 'bg-primary' : 'bg-muted')}>
+      <span className={cn('absolute top-0.5 left-0.5 size-5 rounded-full bg-[#FAF4EC] shadow-md transition-transform', checked && 'translate-x-5')} />
     </button>
   );
 }
